@@ -18,10 +18,11 @@ Both human-facing clients (SSR starters, SPAs, native desktop apps) and AI agent
   - `GET/POST/PUT/DELETE /api/v1/datasets/{dataset}/schema`
   - `GET/POST /api/v1/datasets/{dataset}/collections/{collection}/records`
   - `GET/PATCH/DELETE /api/v1/datasets/{dataset}/collections/{collection}/records/{id}`
-  - `POST /api/v1/datasets/{dataset}/mutations/{binding}` (idempotent public/signed intake)
-  - `GET/POST /api/v1/datasets/{dataset}/snapshot` (export/import & delta sync)
-  - `GET /api/v1/openapi.yaml` (generated dynamically from the active Entity v3 schema, never hand-edited static YAML)
-- **MCP surface** (`POST /mcp`, JSON-RPC 2.0: `initialize`, `tools/list`, `tools/call`) exposes the exact same service operations with strict capability checks.
+  - `POST /api/v1/datasets/{dataset}/actions/{module}.{action}` (non-CRUD domain actions registered by `ports.Module`, e.g. `cms.publish`, `crm.stage.transition`)
+  - `POST /api/v1/datasets/{dataset}/mutations/{binding}` (idempotent public/signed `MutationBinding` / `IntakeEnvelope` intake)
+  - `GET/POST /api/v1/datasets/{dataset}/snapshot` (export/import & delta sync with `tombstones`)
+  - `GET /api/v1/openapi.yaml` (generated dynamically from the active Entity v3 schema and registered modules, never hand-edited static YAML)
+- **MCP surface** (`POST /mcp`, JSON-RPC 2.0: `initialize`, `tools/list`, `tools/call`) exposes core CRUD, snapshot, and every `ports.Module` custom tool through the same capability checks.
 
 ### 2. `Capability` + `Principal` Authorization Model
 

@@ -18,6 +18,8 @@ Service Level Objectives, measurable Service Level Indicators (SLIs), and releas
 
 - **Zero Schema Drift:** 100% of startup `bind()` checks fail closed if active database projection does not match the model's `3:<sha256>` fingerprint.
 - **Atomic Snapshot Apply:** 0 partial writes on invalid snapshot import; `Snapshot.Validate()` failure leaves the target dataset byte-for-byte unchanged.
+- **Tombstone Propagation:** 100% of record deletions emit monotonic `tombstones` and converge cleanly across delta-sync runs without resurrecting deleted records.
+- **Framework Isolation:** 100% of HTTP and MCP tests run directly against standard `net/http` `http.Handler` without requiring a running host framework.
 - **Idempotent Mutation Intake:** Duplicate `MutationBinding` submissions with the same `idempotencyKey` produce 0 duplicate records.
 - **SQLite / PostgreSQL Parity:** 100% of `ports` contract tests pass identically against Memory, SQLite, and PostgreSQL drivers.
 - **Deterministic Fingerprint & OpenAPI:** Identical Entity v3 models always produce identical `3:<sha256>` fingerprints and byte-identical OpenAPI documents.

@@ -31,12 +31,13 @@ Core data structures must work identically for single-site offline SQLite setups
   - `exportedAt` (RFC 3339 UTC timestamp)
   - `cursor` / `revision` (monotonic sync watermark for delta sync)
   - `collections` (map of collection name -> validated records)
+  - `tombstones` (ordered list of `{ collection, id, deletedAt, revision }` deletion markers so offline/online delta sync propagates deletes without resurrecting removed records)
 - `Snapshot.Validate()` MUST run and pass completely before any database transaction begins (`Apply()` is atomic).
 
-### 4. Declarative `MutationBinding` Intake
+### 4. Two Explicit Sync Modes: Same-Dataset Mirror vs Cross-Dataset Intake
 
-- External site forms and webhooks submit data through declarative `MutationBinding` definitions (`collection`, `endpoint`, `fields`, optional `honeypotField`, `idempotencyKey`), validated fail-closed against the dataset's active Entity v3 schema.
-- This creates a clean, schema-verified bridge from `buildytech/server`-exported sites into `fastygo/server`, `fastygo/cms`, and `fastygo/crm`.
+- **Mode A — Same-Dataset Mirror Sync:** 1:1 replication of a single `Dataset` (e.g. site server <-> offline client). Enforces strict fail-closed `entityFingerprint` (`3:<sha256>`) equality, monotonic `revision` cursors, optimistic `version` conflict checks, and `tombstones` propagation.
+- **Mode B — Cross-Dataset Intake (`MutationBinding` & `IntakeEnvelope`):** heterogeneous sites with distinct Entity v3 schemas (`posts`, `orders`, `tickets`) push or project inquiries into a target CRM/hub dataset through declarative `MutationBinding` or `IntakeEnvelope { sourceDatasetId, sourceCollection, idempotencyKey, payload }`, validated fail-closed against the target dataset's intake schema without requiring identical site-wide fingerprints.
 
 ## Consequences
 
