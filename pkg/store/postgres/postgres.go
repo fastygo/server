@@ -121,12 +121,18 @@ func (Dialect) IsUniqueViolation(err error) bool {
 	return strings.Contains(err.Error(), "SQLSTATE 23505") || strings.Contains(err.Error(), "duplicate key value")
 }
 
-// Open connects to PostgreSQL using pgx/v5/stdlib and applies idempotent DDL migrations.
+// Open connects to PostgreSQL with default pool limits and applies idempotent DDL migrations.
 func Open(ctx context.Context, dsn string) (*sqlstore.Store, error) {
+	return OpenWithPool(ctx, dsn, sqlstore.DefaultPoolConfig())
+}
+
+// OpenWithPool connects to PostgreSQL with explicit connection pool limits.
+func OpenWithPool(ctx context.Context, dsn string, pool sqlstore.PoolConfig) (*sqlstore.Store, error) {
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		return nil, err
 	}
+	sqlstore.ApplyPoolConfig(db, pool)
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return nil, err

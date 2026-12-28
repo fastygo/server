@@ -2,20 +2,60 @@ package migrate
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 
+	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/ports"
 )
 
-// Report summarizes a cross-driver dataset migration.
-type Report struct {
-	Datasets   int
-	Records    int
-	Tombstones int
+// Options controls which auxiliary tables are transferred and verified alongside datasets and snapshots.
+type Options struct {
+	IncludeMedia       bool
+	IncludeIdempotency bool
+	IncludeJobs        bool
 }
 
-// CopyDataset migrates one dataset (metadata, Entity v3 schema, all records, and tombstones)
-// from any source ports.Store (e.g. sqlite) to any destination ports.Store (e.g. postgres or mariadb).
+// DefaultOptions copies all datasets, snapshots, tombstones, and media blobs.
+func DefaultOptions() Options {
+	return Options{
+		IncludeMedia:       true,
+		IncludeIdempotency: false,
+		IncludeJobs:        false,
+	}
+}
+
+// Report summarizes a cross-driver migration.
+type Report struct {
+	Datasets        int
+	Records         int
+	Tombstones      int
+	Blobs           int
+	IdempotencyKeys int
+	Jobs            int
+}
+
+// VerifyReport summarizes a post-migration source vs destination integrity check.
+type VerifyReport struct {
+	Datasets        int
+	Records         int
+	Tombstones      int
+	Blobs           int
+	IdempotencyKeys int
+	Jobs            int
+}
+
+type idempotencyMigrator interface {
+	ExportIdempotency(ctx context.Context, datasetID string) (map[string]string, error)
+	ImportIdempotency(ctx context.Context, datasetID string, entries map[string]string) error
+}
+
+type jobLister interface {
+	ListJobs(ctx context.Context) ([]domain.Job, error)
+}
+
+// CopyDataset migrates one dataset (metadata, Entity v3 schema, all records, and tombstones).
 func CopyDataset(ctx context.Context, src, dst ports.Store, datasetID string) (Report, error) {
 	ds, err := src.GetDataset(ctx, datasetID)
 	if err != nil {
@@ -42,13 +82,46 @@ func CopyDataset(ctx context.Context, src, dst ports.Store, datasetID string) (R
 	}, nil
 }
 
-// CopyAll migrates every dataset from src to dst atomically per dataset.
+// CopyMedia transfers every content-addressed blob from src to dst and verifies sha256 integrity.
+func CopyMedia(ctx context.Context, src, dst ports.MediaStore) (int, error) {
+	digests, err := src.ListBlobs(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("list source blobs: %w", err)
+	}
+	for _, digest := range digests {
+		data, err := src.GetBlob(ctx, digest)
+		if err != nil {
+			return 0, fmt.Errorf("read source blob %s: %w", digest, err)
+		}
+		if got := computeDigest(data); got != digest {
+			return 0, fmt.Errorf("%w: source blob %s digest mismatch (computed %s)", domain.ErrValidation, digest, got)
+		}
+		written, err := dst.PutBlob(ctx, data)
+		if err != nil {
+			return 0, fmt.Errorf("write target blob %s: %w", digest, err)
+		}
+		if written != digest {
+			return 0, fmt.Errorf("%w: target blob digest mismatch: want %s got %s", domain.ErrValidation, digest, written)
+		}
+	}
+	return len(digests), nil
+}
+
+// CopyAll migrates every dataset and media blob using DefaultOptions.
 func CopyAll(ctx context.Context, src, dst ports.Store) (Report, error) {
+	return CopyAllWithOptions(ctx, src, dst, DefaultOptions())
+}
+
+// CopyAllWithOptions migrates datasets, snapshots, media blobs, and optional idempotency keys / pending jobs.
+func CopyAllWithOptions(ctx context.Context, src, dst ports.Store, opts Options) (Report, error) {
 	datasets, err := src.ListDatasets(ctx)
 	if err != nil {
 		return Report{}, err
 	}
 	var total Report
+	srcIdem, srcHasIdem := src.(idempotencyMigrator)
+	dstIdem, dstHasIdem := dst.(idempotencyMigrator)
+
 	for _, ds := range datasets {
 		rep, err := CopyDataset(ctx, src, dst, ds.ID)
 		if err != nil {
@@ -57,6 +130,160 @@ func CopyAll(ctx context.Context, src, dst ports.Store) (Report, error) {
 		total.Datasets += rep.Datasets
 		total.Records += rep.Records
 		total.Tombstones += rep.Tombstones
+
+		if opts.IncludeIdempotency && srcHasIdem && dstHasIdem {
+			entries, err := srcIdem.ExportIdempotency(ctx, ds.ID)
+			if err != nil {
+				return total, err
+			}
+			if err := dstIdem.ImportIdempotency(ctx, ds.ID, entries); err != nil {
+				return total, err
+			}
+			total.IdempotencyKeys += len(entries)
+		}
 	}
+
+	if opts.IncludeMedia {
+		n, err := CopyMedia(ctx, src, dst)
+		if err != nil {
+			return total, err
+		}
+		total.Blobs = n
+	}
+
+	if opts.IncludeJobs {
+		if jl, ok := src.(jobLister); ok {
+			jobs, err := jl.ListJobs(ctx)
+			if err != nil {
+				return total, err
+			}
+			for _, job := range jobs {
+				if err := dst.Enqueue(ctx, job); err != nil {
+					return total, err
+				}
+				total.Jobs++
+			}
+		}
+	}
+
 	return total, nil
+}
+
+// Verify compares src and dst fail-closed across datasets, Entity v3 fingerprints, records, tombstones, and blobs.
+func Verify(ctx context.Context, src, dst ports.Store, opts Options) (VerifyReport, error) {
+	srcDS, err := src.ListDatasets(ctx)
+	if err != nil {
+		return VerifyReport{}, err
+	}
+	dstDS, err := dst.ListDatasets(ctx)
+	if err != nil {
+		return VerifyReport{}, err
+	}
+	if len(srcDS) != len(dstDS) {
+		return VerifyReport{}, fmt.Errorf("%w: dataset count mismatch (src=%d dst=%d)", domain.ErrValidation, len(srcDS), len(dstDS))
+	}
+
+	var rep VerifyReport
+	srcIdem, srcHasIdem := src.(idempotencyMigrator)
+	dstIdem, dstHasIdem := dst.(idempotencyMigrator)
+
+	for _, ds := range srcDS {
+		other, err := dst.GetDataset(ctx, ds.ID)
+		if err != nil {
+			return rep, fmt.Errorf("missing target dataset %q: %w", ds.ID, err)
+		}
+		if ds.EntityFingerprint != other.EntityFingerprint {
+			return rep, fmt.Errorf("%w: dataset %q fingerprint mismatch (%s vs %s)", domain.ErrFingerprintMismatch, ds.ID, ds.EntityFingerprint, other.EntityFingerprint)
+		}
+
+		sSnap, err := src.ExportSnapshot(ctx, ds.ID, 0)
+		if err != nil {
+			return rep, err
+		}
+		dSnap, err := dst.ExportSnapshot(ctx, ds.ID, 0)
+		if err != nil {
+			return rep, err
+		}
+		if len(sSnap.Collections) != len(dSnap.Collections) {
+			return rep, fmt.Errorf("%w: dataset %q collection count mismatch", domain.ErrValidation, ds.ID)
+		}
+		for col, sRows := range sSnap.Collections {
+			dRows := dSnap.Collections[col]
+			if len(sRows) != len(dRows) {
+				return rep, fmt.Errorf("%w: dataset %q collection %q record count mismatch (%d vs %d)", domain.ErrValidation, ds.ID, col, len(sRows), len(dRows))
+			}
+			for i := range sRows {
+				if sRows[i].ID != dRows[i].ID || sRows[i].Version != dRows[i].Version || sRows[i].Revision != dRows[i].Revision {
+					return rep, fmt.Errorf("%w: dataset %q record %q metadata mismatch", domain.ErrValidation, ds.ID, sRows[i].ID)
+				}
+			}
+			rep.Records += len(sRows)
+		}
+		if len(sSnap.Tombstones) != len(dSnap.Tombstones) {
+			return rep, fmt.Errorf("%w: dataset %q tombstone count mismatch (%d vs %d)", domain.ErrValidation, ds.ID, len(sSnap.Tombstones), len(dSnap.Tombstones))
+		}
+		rep.Tombstones += len(sSnap.Tombstones)
+		rep.Datasets++
+
+		if opts.IncludeIdempotency && srcHasIdem && dstHasIdem {
+			sMap, err := srcIdem.ExportIdempotency(ctx, ds.ID)
+			if err != nil {
+				return rep, err
+			}
+			dMap, err := dstIdem.ExportIdempotency(ctx, ds.ID)
+			if err != nil {
+				return rep, err
+			}
+			if len(sMap) != len(dMap) {
+				return rep, fmt.Errorf("%w: dataset %q idempotency count mismatch (%d vs %d)", domain.ErrValidation, ds.ID, len(sMap), len(dMap))
+			}
+			for k, v := range sMap {
+				if dMap[k] != v {
+					return rep, fmt.Errorf("%w: dataset %q idempotency key %q mismatch", domain.ErrValidation, ds.ID, k)
+				}
+			}
+			rep.IdempotencyKeys += len(sMap)
+		}
+	}
+
+	if opts.IncludeMedia {
+		sBlobs, err := src.ListBlobs(ctx)
+		if err != nil {
+			return rep, err
+		}
+		dBlobs, err := dst.ListBlobs(ctx)
+		if err != nil {
+			return rep, err
+		}
+		if len(sBlobs) != len(dBlobs) {
+			return rep, fmt.Errorf("%w: blob count mismatch (%d vs %d)", domain.ErrValidation, len(sBlobs), len(dBlobs))
+		}
+		for i, digest := range sBlobs {
+			if dBlobs[i] != digest {
+				return rep, fmt.Errorf("%w: blob digest mismatch (%s vs %s)", domain.ErrValidation, digest, dBlobs[i])
+			}
+			data, err := dst.GetBlob(ctx, digest)
+			if err != nil {
+				return rep, err
+			}
+			if computeDigest(data) != digest {
+				return rep, fmt.Errorf("%w: corrupted target blob %s", domain.ErrValidation, digest)
+			}
+		}
+		rep.Blobs = len(sBlobs)
+	}
+
+	if opts.IncludeJobs {
+		if src.Len() != dst.Len() {
+			return rep, fmt.Errorf("%w: job queue length mismatch (%d vs %d)", domain.ErrValidation, src.Len(), dst.Len())
+		}
+		rep.Jobs = src.Len()
+	}
+
+	return rep, nil
+}
+
+func computeDigest(data []byte) string {
+	sum := sha256.Sum256(data)
+	return "sha256:" + hex.EncodeToString(sum[:])
 }

@@ -1,9 +1,43 @@
 package sqlstore
 
 import (
+	"database/sql"
 	"fmt"
 	"strings"
+	"time"
 )
+
+// PoolConfig controls database/sql connection pool limits for server databases (PostgreSQL, MariaDB).
+type PoolConfig struct {
+	MaxOpenConns    int
+	MaxIdleConns    int
+	ConnMaxLifetime time.Duration
+}
+
+// DefaultPoolConfig returns safe defaults for networked SQL engines.
+func DefaultPoolConfig() PoolConfig {
+	return PoolConfig{
+		MaxOpenConns:    25,
+		MaxIdleConns:    5,
+		ConnMaxLifetime: 5 * time.Minute,
+	}
+}
+
+// ApplyPoolConfig applies non-zero pool settings to db.
+func ApplyPoolConfig(db *sql.DB, cfg PoolConfig) {
+	if db == nil {
+		return
+	}
+	if cfg.MaxOpenConns > 0 {
+		db.SetMaxOpenConns(cfg.MaxOpenConns)
+	}
+	if cfg.MaxIdleConns > 0 {
+		db.SetMaxIdleConns(cfg.MaxIdleConns)
+	}
+	if cfg.ConnMaxLifetime > 0 {
+		db.SetConnMaxLifetime(cfg.ConnMaxLifetime)
+	}
+}
 
 // Dialect encapsulates the minimal SQL syntax differences across SQLite, PostgreSQL, and MariaDB.
 type Dialect interface {

@@ -29,3 +29,18 @@ func TestFactoryOpenMemorySQLiteAndInvalid(t *testing.T) {
 		t.Fatalf("expected ErrValidation for unsupported scheme, got %v", err)
 	}
 }
+
+func TestFactoryOpenEmptyAndColonMemory(t *testing.T) {
+	ctx := context.Background()
+	s1, err := factory.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open empty: %v", err)
+	}
+	_ = s1.Close()
+
+	s2, err := factory.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open :memory:: %v", err)
+	}
+	_ = s2.Close()
+}

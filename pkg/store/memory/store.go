@@ -358,3 +358,46 @@ func cloneRecord(r domain.Record) domain.Record {
 }
 
 func (s *Store) Close() error { return nil }
+
+func (s *Store) ListBlobs(_ context.Context) ([]string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]string, 0, len(s.blobs))
+	for d := range s.blobs {
+		out = append(out, d)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+func (s *Store) ExportIdempotency(_ context.Context, datasetID string) (map[string]string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make(map[string]string)
+	for k, v := range s.idempotency[datasetID] {
+		out[k] = v
+	}
+	return out, nil
+}
+
+func (s *Store) ImportIdempotency(_ context.Context, datasetID string, entries map[string]string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.idempotency[datasetID]; !ok {
+		s.idempotency[datasetID] = make(map[string]string)
+	}
+	for k, v := range entries {
+		if _, exists := s.idempotency[datasetID][k]; !exists {
+			s.idempotency[datasetID][k] = v
+		}
+	}
+	return nil
+}
+
+func (s *Store) ListJobs(_ context.Context) ([]domain.Job, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]domain.Job, len(s.jobs))
+	copy(out, s.jobs)
+	return out, nil
+}

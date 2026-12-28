@@ -3,6 +3,8 @@ package mariadb_test
 import (
 	"context"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -13,33 +15,66 @@ import (
 	"github.com/fastygo/server/pkg/store/storetest"
 )
 
-func TestMariaDBDialectContract(t *testing.T) {
+func TestMariaDBDialectContractAndUTF8MB4IndexLimits(t *testing.T) {
 	d := mariadb.Dialect{}
-	if d.Name() != "mariadb" || d.DriverName() != "mysql" {
-		t.Fatalf("unexpected dialect identity: %s/%s", d.Name(), d.DriverName())
+	if d.Name() != "mariadb" || d.DriverName() != "mysql" || d.Bind(1) != "?" {
+		t.Fatalf("unexpected dialect identity: %s/%s/%s", d.Name(), d.DriverName(), d.Bind(1))
 	}
-	if len(d.DDL()) != 6 {
-		t.Fatalf("expected 6 DDL statements, got %d", len(d.DDL()))
+	ddl := d.DDL()
+	if len(ddl) != 6 {
+		t.Fatalf("expected 6 DDL statements, got %d", len(ddl))
 	}
-	if !strings.Contains(d.UpsertRecordSQL(), "ON DUPLICATE KEY UPDATE") {
-		t.Fatalf("expected ON DUPLICATE KEY UPDATE in MariaDB upsert")
+	// Verify every composite PRIMARY KEY stays <= 191 chars (<= 764 bytes under utf8mb4).
+	colRe := regexp.MustCompile(`(\w+)\s+VARCHAR\((\d+)\)`)
+	pkRe := regexp.MustCompile(`PRIMARY KEY \(([^)]+)\)`)
+	for _, stmt := range ddl {
+		if !strings.Contains(stmt, "CHARSET=utf8mb4") || !strings.Contains(stmt, "ENGINE=InnoDB") {
+			t.Fatalf("expected InnoDB + utf8mb4 in DDL: %s", stmt)
+		}
+		widths := map[string]int{}
+		for _, m := range colRe.FindAllStringSubmatch(stmt, -1) {
+			n, _ := strconv.Atoi(m[2])
+			widths[m[1]] = n
+		}
+		if pm := pkRe.FindStringSubmatch(stmt); len(pm) == 2 {
+			totalChars := 0
+			for _, col := range strings.Split(pm[1], ",") {
+				totalChars += widths[strings.TrimSpace(col)]
+			}
+			if totalChars > 191 {
+				t.Fatalf("composite PK (%s) exceeds 191 utf8mb4 chars (%d > 191)", pm[1], totalChars)
+			}
+		}
 	}
-	if !d.IsUniqueViolation(&mysql.MySQLError{Number: 1062}) {
-		t.Fatalf("expected MySQL error 1062 to be recognized as unique violation")
+
+	if !strings.Contains(d.UpsertDatasetSQL(), "ON DUPLICATE KEY UPDATE") ||
+		!strings.Contains(d.UpsertRecordSQL(), "ON DUPLICATE KEY UPDATE") ||
+		!strings.Contains(d.UpsertTombstoneSQL(), "ON DUPLICATE KEY UPDATE") ||
+		!strings.Contains(d.InsertIdempotencyIgnoreSQL(), "INSERT IGNORE") ||
+		!strings.Contains(d.UpsertMediaBlobSQL(), "INSERT IGNORE") {
+		t.Fatalf("unexpected MariaDB upsert/insert SQL")
 	}
-	if d.IsUniqueViolation(&mysql.MySQLError{Number: 1045}) {
-		t.Fatalf("did not expect error 1045 to be unique violation")
+	if !d.IsUniqueViolation(&mysql.MySQLError{Number: 1062}) || d.IsUniqueViolation(&mysql.MySQLError{Number: 1045}) || d.IsUniqueViolation(nil) {
+		t.Fatalf("unexpected MariaDB IsUniqueViolation behavior")
 	}
+
 	norm := mariadb.NormalizeDSN("mariadb://user:pass@tcp(127.0.0.1:3306)/app")
 	if !strings.Contains(norm, "parseTime=true") || !strings.Contains(norm, "charset=utf8mb4") || strings.HasPrefix(norm, "mariadb://") {
 		t.Fatalf("unexpected normalized DSN: %s", norm)
 	}
+	norm2 := mariadb.NormalizeDSN("mysql://user:pass@tcp(127.0.0.1:3306)/app?timeout=5s")
+	if !strings.Contains(norm2, "&parseTime=true&charset=utf8mb4") {
+		t.Fatalf("unexpected normalized DSN with existing query: %s", norm2)
+	}
 }
 
 func TestMariaDBLiveContractSuite(t *testing.T) {
-	dsn := os.Getenv("FASTYGO_MARIADB_DSN")
+	dsn := os.Getenv("FASTYGO_TEST_MARIADB_DSN")
 	if dsn == "" {
-		t.Skip("set FASTYGO_MARIADB_DSN to run live MariaDB contract suite")
+		dsn = os.Getenv("FASTYGO_MARIADB_DSN")
+	}
+	if dsn == "" {
+		t.Skip("set FASTYGO_TEST_MARIADB_DSN to run live MariaDB contract suite")
 	}
 	storetest.RunContractSuite(t, func(t *testing.T) ports.Store {
 		st, err := mariadb.Open(context.Background(), dsn)

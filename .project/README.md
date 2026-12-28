@@ -13,3 +13,4 @@ Architecture Decision Records (ADRs) and Service Level Objectives (SLOs) for `fa
 
 - No UI, HTML templates, CSS, frontend bundles, or client-specific localization.
 - No hardcoded domain collections (`posts`, `leads`, `orders`, etc.) or site-specific routes in the core package.
+- [ADR-0004: SQL Storage, Dialect Contracts & Cross-Driver Migration](./ADR-0004-sql-storage-and-migration.md)

@@ -595,3 +595,80 @@ func bumpDatasetRevisionTx(ctx context.Context, tx *sql.Tx, d Dialect, datasetID
 	}
 	return rev, nil
 }
+
+func (s *Store) ListBlobs(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, s.q(`SELECT digest FROM fastygo_media_blobs ORDER BY digest ASC`))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]string, 0)
+	for rows.Next() {
+		var d string
+		if err := rows.Scan(&d); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ExportIdempotency(ctx context.Context, datasetID string) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, s.q(
+		`SELECT idem_key, record_id FROM fastygo_idempotency WHERE dataset_id = ? ORDER BY idem_key ASC`,
+	), datasetID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]string)
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return nil, err
+		}
+		out[k] = v
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ImportIdempotency(ctx context.Context, datasetID string, entries map[string]string) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for k, v := range entries {
+		if _, err := tx.ExecContext(ctx, s.q(s.dialect.InsertIdempotencyIgnoreSQL()), datasetID, k, v); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) ListJobs(ctx context.Context) ([]domain.Job, error) {
+	rows, err := s.db.QueryContext(ctx, s.q(
+		`SELECT id, dataset_id, topic, payload_json, created_at FROM fastygo_jobs ORDER BY seq ASC`,
+	))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]domain.Job, 0)
+	for rows.Next() {
+		var job domain.Job
+		var payloadStr, createdStr string
+		if err := rows.Scan(&job.ID, &job.DatasetID, &job.Topic, &payloadStr, &createdStr); err != nil {
+			return nil, err
+		}
+		if payloadStr != "" {
+			job.Payload = json.RawMessage(payloadStr)
+		}
+		job.CreatedAt = parseTime(createdStr)
+		out = append(out, job)
+	}
+	return out, rows.Err()
+}

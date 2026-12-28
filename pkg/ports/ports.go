@@ -35,6 +35,7 @@ type SnapshotStore interface {
 type MediaStore interface {
 	PutBlob(ctx context.Context, data []byte) (digest string, err error)
 	GetBlob(ctx context.Context, digest string) ([]byte, error)
+	ListBlobs(ctx context.Context) ([]string, error)
 }
 
 // JobQueue enqueues asynchronous domain jobs (stage rules, scheduled publishing, notifications).

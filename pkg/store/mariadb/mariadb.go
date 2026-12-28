@@ -12,6 +12,7 @@ import (
 )
 
 // Dialect implements sqlstore.Dialect for MariaDB / MySQL via go-sql-driver/mysql.
+// Composite primary keys stay <= 191 characters (<= 764 bytes under utf8mb4) for full InnoDB compatibility.
 type Dialect struct{}
 
 func (Dialect) Name() string       { return "mariadb" }
@@ -32,7 +33,7 @@ func (Dialect) DDL() []string {
 		`CREATE TABLE IF NOT EXISTS fastygo_records (
 			dataset_id VARCHAR(64) NOT NULL,
 			collection VARCHAR(64) NOT NULL,
-			id VARCHAR(128) NOT NULL,
+			id VARCHAR(63) NOT NULL,
 			version BIGINT NOT NULL,
 			revision BIGINT NOT NULL,
 			data_json LONGTEXT NOT NULL,
@@ -44,7 +45,7 @@ func (Dialect) DDL() []string {
 		`CREATE TABLE IF NOT EXISTS fastygo_tombstones (
 			dataset_id VARCHAR(64) NOT NULL,
 			collection VARCHAR(64) NOT NULL,
-			id VARCHAR(128) NOT NULL,
+			id VARCHAR(63) NOT NULL,
 			revision BIGINT NOT NULL,
 			deleted_at VARCHAR(64) NOT NULL,
 			PRIMARY KEY (dataset_id, collection, id),
@@ -52,8 +53,8 @@ func (Dialect) DDL() []string {
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 		`CREATE TABLE IF NOT EXISTS fastygo_idempotency (
 			dataset_id VARCHAR(64) NOT NULL,
-			idem_key VARCHAR(255) NOT NULL,
-			record_id VARCHAR(128) NOT NULL,
+			idem_key VARCHAR(127) NOT NULL,
+			record_id VARCHAR(63) NOT NULL,
 			PRIMARY KEY (dataset_id, idem_key)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 		`CREATE TABLE IF NOT EXISTS fastygo_media_blobs (
@@ -138,12 +139,18 @@ func NormalizeDSN(dsn string) string {
 	return dsn
 }
 
-// Open connects to MariaDB/MySQL using go-sql-driver/mysql and applies idempotent DDL migrations.
+// Open connects to MariaDB/MySQL with default pool limits and applies idempotent DDL migrations.
 func Open(ctx context.Context, dsn string) (*sqlstore.Store, error) {
+	return OpenWithPool(ctx, dsn, sqlstore.DefaultPoolConfig())
+}
+
+// OpenWithPool connects to MariaDB/MySQL with explicit connection pool limits.
+func OpenWithPool(ctx context.Context, dsn string, pool sqlstore.PoolConfig) (*sqlstore.Store, error) {
 	db, err := sql.Open("mysql", NormalizeDSN(dsn))
 	if err != nil {
 		return nil, err
 	}
+	sqlstore.ApplyPoolConfig(db, pool)
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return nil, err

@@ -56,3 +56,16 @@ func TestSQLiteFilePersistenceAcrossReopen(t *testing.T) {
 		t.Fatalf("expected persisted record after reopen, got %+v err=%v", rec, err)
 	}
 }
+
+func TestSQLiteEmptyDSNDefaultsToMemoryAndUniqueHelper(t *testing.T) {
+	ctx := context.Background()
+	st, err := sqlite.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("sqlite.Open empty: %v", err)
+	}
+	_ = st.Close()
+	d := sqlite.Dialect{}
+	if d.DriverName() != "sqlite" || d.Bind(1) != "?" || d.IsUniqueViolation(nil) {
+		t.Fatalf("unexpected sqlite dialect helper values")
+	}
+}

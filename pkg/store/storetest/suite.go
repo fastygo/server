@@ -126,6 +126,9 @@ func RunContractSuite(t *testing.T, newStore Factory) {
 		if tb.ID != "deal_1" || tb.Collection != "deals" || tb.Revision != 3 {
 			t.Fatalf("unexpected tombstone: %+v", tb)
 		}
+		if _, err := st.DeleteRecord(ctx, "crm_main", "deals", "missing_id"); !errors.Is(err, domain.ErrNotFound) {
+			t.Fatalf("expected ErrNotFound deleting missing record, got %v", err)
+		}
 		if _, err := st.GetRecord(ctx, "crm_main", "deals", "deal_1"); !errors.Is(err, domain.ErrNotFound) {
 			t.Fatalf("expected ErrNotFound after delete, got %v", err)
 		}
@@ -225,6 +228,10 @@ func RunContractSuite(t *testing.T, newStore Factory) {
 		got, err := st.GetBlob(ctx, d1)
 		if err != nil || !bytes.Equal(got, payload) {
 			t.Fatalf("GetBlob mismatch: %v", err)
+		}
+		digests, err := st.ListBlobs(ctx)
+		if err != nil || len(digests) != 1 || digests[0] != d1 {
+			t.Fatalf("ListBlobs mismatch: %v err=%v", digests, err)
 		}
 		if _, err := st.GetBlob(ctx, "sha256:missing"); !errors.Is(err, domain.ErrNotFound) {
 			t.Fatalf("expected ErrNotFound for missing blob, got %v", err)
