@@ -1,0 +1,15 @@
+# .project — fastygo/server
+
+Architecture Decision Records (ADRs) and Service Level Objectives (SLOs) for `fastygo/server`: the headless, client-agnostic server core built on Laravel Go (`fastygo/framework`), Entity v3 (`smarty-cab/entity`), HTTP REST API, MCP (JSON-RPC 2.0), and schema-driven runtime primitives.
+
+## Index
+
+- [ADR-0001: Agnostic Server Core & Deployment Topologies](./ADR-0001-agnostic-server-core.md)
+- [ADR-0002: Entity v3 Runtime, Datasets, Snapshots & Mutation Intake](./ADR-0002-entity-v3-datasets-and-sync.md)
+- [ADR-0003: Unified API, MCP Surface & Capability Governance](./ADR-0003-api-mcp-and-capabilities.md)
+- [SLO: Service Level Objectives & Verification Gates](./SLO.md)
+
+## Non-Goals
+
+- No UI, HTML templates, CSS, frontend bundles, or client-specific localization.
+- No hardcoded domain collections (`posts`, `leads`, `orders`, etc.) or site-specific routes in the core package.
