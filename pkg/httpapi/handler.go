@@ -1,0 +1,284 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/fastygo/server/pkg/domain"
+	"github.com/fastygo/server/pkg/mcp"
+	"github.com/fastygo/server/pkg/service"
+)
+
+// Config configures the pure net/http handler.
+type Config struct {
+	BasePath    string
+	BearerToken string
+	OfflineMode bool
+}
+
+// Handler exposes CoreService over standard net/http (zero framework coupling).
+type Handler struct {
+	svc *service.CoreService
+	cfg Config
+	mcp *mcp.Handler
+	mux *http.ServeMux
+}
+
+func NewHandler(svc *service.CoreService, cfg Config) *Handler {
+	if strings.TrimSpace(cfg.BasePath) == "" {
+		cfg.BasePath = "/api/v1"
+	}
+	cfg.BasePath = strings.TrimRight(cfg.BasePath, "/")
+	h := &Handler{
+		svc: svc,
+		cfg: cfg,
+		mux: http.NewServeMux(),
+	}
+	h.mcp = mcp.NewHandler(svc, func(r *http.Request) domain.Principal {
+		return h.resolveMCPPrincipal(r)
+	})
+	h.registerRoutes()
+	return h
+}
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h.mux.ServeHTTP(w, r)
+}
+
+func (h *Handler) resolvePrincipal(r *http.Request) domain.Principal {
+	if h.cfg.OfflineMode || h.cfg.BearerToken == "" {
+		return domain.OfflinePrincipal{}
+	}
+	auth := strings.TrimSpace(r.Header.Get("Authorization"))
+	if auth == "Bearer "+h.cfg.BearerToken {
+		return domain.OfflinePrincipal{}
+	}
+	return nil
+}
+
+func (h *Handler) resolveMCPPrincipal(r *http.Request) domain.Principal {
+	if h.cfg.BearerToken != "" && !h.cfg.OfflineMode {
+		auth := strings.TrimSpace(r.Header.Get("Authorization"))
+		if auth != "Bearer "+h.cfg.BearerToken {
+			return nil
+		}
+	}
+	return domain.DefaultAgentPrincipal("mcp-agent")
+}
+
+func (h *Handler) registerRoutes() {
+	bp := h.cfg.BasePath
+	h.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+	h.mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+	})
+	h.mux.Handle("POST /mcp", h.mcp)
+
+	h.mux.HandleFunc("GET "+bp+"/capabilities", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"server":   "fastygo/server",
+			"version":  "0.1.0",
+			"basePath": bp,
+			"entity":   "urn:smarty-cab:entity:3",
+			"modules":  h.svc.RegisteredModules(),
+			"mcp":      "/mcp",
+		})
+	})
+
+	h.mux.HandleFunc("GET "+bp+"/openapi.yaml", func(w http.ResponseWriter, r *http.Request) {
+		doc, err := h.svc.BuildOpenAPI(r.Context(), h.resolvePrincipal(r), bp)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(doc))
+	})
+
+	h.mux.HandleFunc("GET "+bp+"/datasets", func(w http.ResponseWriter, r *http.Request) {
+		ds, err := h.svc.ListDatasets(r.Context(), h.resolvePrincipal(r))
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"datasets": ds})
+	})
+
+	h.mux.HandleFunc("POST "+bp+"/datasets", func(w http.ResponseWriter, r *http.Request) {
+		var ds domain.Dataset
+		if err := json.NewDecoder(r.Body).Decode(&ds); err != nil {
+			writeErr(w, domain.ErrValidation)
+			return
+		}
+		out, err := h.svc.CreateDataset(r.Context(), h.resolvePrincipal(r), ds)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, out)
+	})
+
+	h.mux.HandleFunc("PUT "+bp+"/datasets/{dataset}/schema", func(w http.ResponseWriter, r *http.Request) {
+		var raw json.RawMessage
+		if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
+			writeErr(w, domain.ErrValidation)
+			return
+		}
+		out, err := h.svc.SetDatasetSchema(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), raw)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
+
+	h.mux.HandleFunc("GET "+bp+"/datasets/{dataset}/collections/{collection}/records", func(w http.ResponseWriter, r *http.Request) {
+		rows, err := h.svc.ListRecords(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("collection"))
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"records": rows})
+	})
+
+	h.mux.HandleFunc("POST "+bp+"/datasets/{dataset}/collections/{collection}/records", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			ID   string         `json:"id"`
+			Data map[string]any `json:"data"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeErr(w, domain.ErrValidation)
+			return
+		}
+		out, err := h.svc.CreateRecord(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("collection"), body.ID, body.Data)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, out)
+	})
+
+	h.mux.HandleFunc("GET "+bp+"/datasets/{dataset}/collections/{collection}/records/{id}", func(w http.ResponseWriter, r *http.Request) {
+		out, err := h.svc.GetRecord(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("collection"), r.PathValue("id"))
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
+
+	h.mux.HandleFunc("PATCH "+bp+"/datasets/{dataset}/collections/{collection}/records/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Version int64          `json:"version"`
+			Data    map[string]any `json:"data"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeErr(w, domain.ErrValidation)
+			return
+		}
+		out, err := h.svc.PatchRecord(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("collection"), r.PathValue("id"), body.Data, body.Version)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
+
+	h.mux.HandleFunc("DELETE "+bp+"/datasets/{dataset}/collections/{collection}/records/{id}", func(w http.ResponseWriter, r *http.Request) {
+		tb, err := h.svc.DeleteRecord(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("collection"), r.PathValue("id"))
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, tb)
+	})
+
+	h.mux.HandleFunc("POST "+bp+"/datasets/{dataset}/actions/{action}", func(w http.ResponseWriter, r *http.Request) {
+		var input json.RawMessage
+		_ = json.NewDecoder(r.Body).Decode(&input)
+		out, err := h.svc.ExecuteAction(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("action"), input)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
+
+	h.mux.HandleFunc("POST "+bp+"/datasets/{dataset}/mutations/{binding}", func(w http.ResponseWriter, r *http.Request) {
+		var env domain.IntakeEnvelope
+		if err := json.NewDecoder(r.Body).Decode(&env); err != nil {
+			writeErr(w, domain.ErrValidation)
+			return
+		}
+		rec, duplicate, err := h.svc.SubmitIntake(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("binding"), env)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		code := http.StatusCreated
+		if duplicate {
+			code = http.StatusOK
+		}
+		writeJSON(w, code, map[string]any{"record": rec, "duplicate": duplicate})
+	})
+
+	h.mux.HandleFunc("GET "+bp+"/datasets/{dataset}/snapshot", func(w http.ResponseWriter, r *http.Request) {
+		var since int64
+		if raw := r.URL.Query().Get("since"); raw != "" {
+			v, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || v < 0 {
+				writeErr(w, domain.ErrValidation)
+				return
+			}
+			since = v
+		}
+		snap, err := h.svc.ExportSnapshot(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), since)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, snap)
+	})
+
+	h.mux.HandleFunc("POST "+bp+"/datasets/{dataset}/snapshot", func(w http.ResponseWriter, r *http.Request) {
+		var snap domain.Snapshot
+		if err := json.NewDecoder(r.Body).Decode(&snap); err != nil {
+			writeErr(w, domain.ErrValidation)
+			return
+		}
+		if err := h.svc.ApplySnapshot(r.Context(), h.resolvePrincipal(r), snap); err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "applied"})
+	})
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, err error) {
+	code := http.StatusInternalServerError
+	switch {
+	case errors.Is(err, domain.ErrUnauthorized):
+		code = http.StatusUnauthorized
+	case errors.Is(err, domain.ErrForbidden):
+		code = http.StatusForbidden
+	case errors.Is(err, domain.ErrNotFound):
+		code = http.StatusNotFound
+	case errors.Is(err, domain.ErrVersionConflict), errors.Is(err, domain.ErrFingerprintMismatch), errors.Is(err, domain.ErrDuplicate):
+		code = http.StatusConflict
+	case errors.Is(err, domain.ErrValidation):
+		code = http.StatusBadRequest
+	}
+	writeJSON(w, code, map[string]string{"error": err.Error()})
+}

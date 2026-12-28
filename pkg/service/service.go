@@ -1,0 +1,444 @@
+package service
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+
+	"github.com/fastygo/server/pkg/domain"
+	"github.com/fastygo/server/pkg/entity"
+	"github.com/fastygo/server/pkg/ports"
+)
+
+// CoreService is the single source of truth shared by HTTP REST and MCP transports.
+type CoreService struct {
+	datasets  ports.DatasetStore
+	records   ports.RecordStore
+	snapshots ports.SnapshotStore
+	media     ports.MediaStore
+	jobs      ports.JobQueue
+	gate      entity.Gate
+
+	mu       sync.RWMutex
+	models   map[string]entity.Model                       // datasetID -> parsed Entity v3 model
+	bindings map[string]map[string]domain.MutationBinding  // datasetID -> bindingName -> binding
+	modules  map[string]ports.Module
+	actions  map[string]registeredAction
+}
+
+type registeredAction struct {
+	cap     domain.Capability
+	handler ports.ActionHandler
+}
+
+// NewCoreService constructs a CoreService with explicit port dependencies.
+func NewCoreService(
+	datasets ports.DatasetStore,
+	records ports.RecordStore,
+	snapshots ports.SnapshotStore,
+	media ports.MediaStore,
+	jobs ports.JobQueue,
+) *CoreService {
+	return &CoreService{
+		datasets:  datasets,
+		records:   records,
+		snapshots: snapshots,
+		media:     media,
+		jobs:      jobs,
+		gate:      entity.NewGate(),
+		models:    make(map[string]entity.Model),
+		bindings:  make(map[string]map[string]domain.MutationBinding),
+		modules:   make(map[string]ports.Module),
+		actions:   make(map[string]registeredAction),
+	}
+}
+
+func requireCap(p domain.Principal, cap domain.Capability) error {
+	if p == nil {
+		return domain.ErrUnauthorized
+	}
+	if !p.Has(cap) {
+		return fmt.Errorf("%w: missing %s", domain.ErrForbidden, cap)
+	}
+	return nil
+}
+
+// RegisterModule attaches a domain pack (e.g. cms, crm) via ports.Module.
+func (s *CoreService) RegisterModule(mod ports.Module) error {
+	if mod == nil || strings.TrimSpace(mod.Name()) == "" {
+		return fmt.Errorf("%w: invalid module", domain.ErrValidation)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.modules[mod.Name()]; exists {
+		return fmt.Errorf("%w: module %q already registered", domain.ErrDuplicate, mod.Name())
+	}
+	caps := mod.ActionCapabilities()
+	for name, handler := range mod.Actions() {
+		full := mod.Name() + "." + name
+		reqCap := caps[name]
+		if reqCap == "" {
+			reqCap = domain.CapActionsExecute
+		}
+		s.actions[full] = registeredAction{cap: reqCap, handler: handler}
+	}
+	s.modules[mod.Name()] = mod
+	return nil
+}
+
+// RegisteredModules returns sorted module names.
+func (s *CoreService) RegisteredModules() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]string, 0, len(s.modules))
+	for name := range s.modules {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ModuleMCPTools returns all custom MCP tools registered by attached domain packs.
+func (s *CoreService) ModuleMCPTools() []ports.MCPToolSpec {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []ports.MCPToolSpec
+	names := make([]string, 0, len(s.modules))
+	for k := range s.modules {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	for _, k := range names {
+		out = append(out, s.modules[k].MCPTools()...)
+	}
+	return out
+}
+
+// Jobs exposes the JobQueue port for attached modules and background workers.
+func (s *CoreService) Jobs() ports.JobQueue { return s.jobs }
+
+// CreateDataset creates or updates a Dataset and optionally binds an Entity v3 model.
+func (s *CoreService) CreateDataset(ctx context.Context, p domain.Principal, ds domain.Dataset) (domain.Dataset, error) {
+	if err := requireCap(p, domain.CapSchemaWrite); err != nil {
+		return domain.Dataset{}, err
+	}
+	if len(ds.EntityModel) > 0 {
+		model, fp, err := s.gate.ParseAndValidate(ds.EntityModel)
+		if err != nil {
+			return domain.Dataset{}, err
+		}
+		ds.EntityFingerprint = fp
+		if err := s.datasets.SaveDataset(ctx, ds); err != nil {
+			return domain.Dataset{}, err
+		}
+		s.mu.Lock()
+		s.models[ds.ID] = model
+		s.mu.Unlock()
+		return s.datasets.GetDataset(ctx, ds.ID)
+	}
+	if err := s.datasets.SaveDataset(ctx, ds); err != nil {
+		return domain.Dataset{}, err
+	}
+	return s.datasets.GetDataset(ctx, ds.ID)
+}
+
+func (s *CoreService) ListDatasets(ctx context.Context, p domain.Principal) ([]domain.Dataset, error) {
+	if err := requireCap(p, domain.CapSchemaRead); err != nil {
+		return nil, err
+	}
+	return s.datasets.ListDatasets(ctx)
+}
+
+func (s *CoreService) SetDatasetSchema(ctx context.Context, p domain.Principal, datasetID string, rawModel json.RawMessage) (domain.Dataset, error) {
+	if err := requireCap(p, domain.CapSchemaWrite); err != nil {
+		return domain.Dataset{}, err
+	}
+	ds, err := s.datasets.GetDataset(ctx, datasetID)
+	if err != nil {
+		return domain.Dataset{}, err
+	}
+	model, fp, err := s.gate.ParseAndValidate(rawModel)
+	if err != nil {
+		return domain.Dataset{}, err
+	}
+	ds.EntityModel = rawModel
+	ds.EntityFingerprint = fp
+	if err := s.datasets.SaveDataset(ctx, ds); err != nil {
+		return domain.Dataset{}, err
+	}
+	s.mu.Lock()
+	s.models[datasetID] = model
+	s.mu.Unlock()
+	return s.datasets.GetDataset(ctx, datasetID)
+}
+
+func (s *CoreService) getModel(ctx context.Context, datasetID string) (entity.Model, error) {
+	s.mu.RLock()
+	m, ok := s.models[datasetID]
+	s.mu.RUnlock()
+	if ok {
+		return m, nil
+	}
+	ds, err := s.datasets.GetDataset(ctx, datasetID)
+	if err != nil {
+		return entity.Model{}, err
+	}
+	if len(ds.EntityModel) == 0 {
+		return entity.Model{}, fmt.Errorf("%w: dataset %q has no bound Entity v3 schema", domain.ErrValidation, datasetID)
+	}
+	m, _, err = s.gate.ParseAndValidate(ds.EntityModel)
+	if err != nil {
+		return entity.Model{}, err
+	}
+	s.mu.Lock()
+	s.models[datasetID] = m
+	s.mu.Unlock()
+	return m, nil
+}
+
+// RegisterMutationBinding declares a schema-validated intake endpoint on a dataset.
+func (s *CoreService) RegisterMutationBinding(ctx context.Context, p domain.Principal, datasetID string, b domain.MutationBinding) error {
+	if err := requireCap(p, domain.CapSchemaWrite); err != nil {
+		return err
+	}
+	if err := b.Validate(); err != nil {
+		return err
+	}
+	model, err := s.getModel(ctx, datasetID)
+	if err != nil {
+		return err
+	}
+	if _, ok := model.CollectionByName(b.Collection); !ok {
+		return fmt.Errorf("%w: binding references unknown collection %q", domain.ErrValidation, b.Collection)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.bindings[datasetID]; !ok {
+		s.bindings[datasetID] = make(map[string]domain.MutationBinding)
+	}
+	s.bindings[datasetID][b.Name] = b
+	return nil
+}
+
+func (s *CoreService) ListRecords(ctx context.Context, p domain.Principal, datasetID, collection string) ([]domain.Record, error) {
+	if err := requireCap(p, domain.CapRecordsRead); err != nil {
+		return nil, err
+	}
+	model, err := s.getModel(ctx, datasetID)
+	if err != nil {
+		return nil, err
+	}
+	col, ok := model.CollectionByName(collection)
+	if !ok {
+		return nil, fmt.Errorf("%w: unknown collection %q", domain.ErrNotFound, collection)
+	}
+	if col.PII && !p.Has(domain.CapPIIRead) {
+		return nil, fmt.Errorf("%w: collection %q requires %s", domain.ErrForbidden, collection, domain.CapPIIRead)
+	}
+	rows, err := s.records.ListRecords(ctx, datasetID, collection)
+	if err != nil {
+		return nil, err
+	}
+	if !p.Has(domain.CapPIIRead) {
+		for i := range rows {
+			rows[i].Data = col.StripPII(rows[i].Data)
+		}
+	}
+	return rows, nil
+}
+
+func (s *CoreService) GetRecord(ctx context.Context, p domain.Principal, datasetID, collection, id string) (domain.Record, error) {
+	if err := requireCap(p, domain.CapRecordsRead); err != nil {
+		return domain.Record{}, err
+	}
+	model, err := s.getModel(ctx, datasetID)
+	if err != nil {
+		return domain.Record{}, err
+	}
+	col, ok := model.CollectionByName(collection)
+	if !ok {
+		return domain.Record{}, fmt.Errorf("%w: unknown collection %q", domain.ErrNotFound, collection)
+	}
+	if col.PII && !p.Has(domain.CapPIIRead) {
+		return domain.Record{}, fmt.Errorf("%w: collection %q requires %s", domain.ErrForbidden, collection, domain.CapPIIRead)
+	}
+	rec, err := s.records.GetRecord(ctx, datasetID, collection, id)
+	if err != nil {
+		return domain.Record{}, err
+	}
+	if !p.Has(domain.CapPIIRead) {
+		rec.Data = col.StripPII(rec.Data)
+	}
+	return rec, nil
+}
+
+func (s *CoreService) CreateRecord(ctx context.Context, p domain.Principal, datasetID, collection, id string, data map[string]any) (domain.Record, error) {
+	if err := requireCap(p, domain.CapRecordsWrite); err != nil {
+		return domain.Record{}, err
+	}
+	model, err := s.getModel(ctx, datasetID)
+	if err != nil {
+		return domain.Record{}, err
+	}
+	if err := model.ValidateRecord(collection, data, false); err != nil {
+		return domain.Record{}, err
+	}
+	if strings.TrimSpace(id) == "" {
+		id = newID("rec")
+	}
+	return s.records.CreateRecord(ctx, domain.Record{
+		ID:         id,
+		DatasetID:  datasetID,
+		Collection: collection,
+		Data:       data,
+	})
+}
+
+func (s *CoreService) PatchRecord(ctx context.Context, p domain.Principal, datasetID, collection, id string, patch map[string]any, expectedVersion int64) (domain.Record, error) {
+	if err := requireCap(p, domain.CapRecordsWrite); err != nil {
+		return domain.Record{}, err
+	}
+	model, err := s.getModel(ctx, datasetID)
+	if err != nil {
+		return domain.Record{}, err
+	}
+	if err := model.ValidateRecord(collection, patch, true); err != nil {
+		return domain.Record{}, err
+	}
+	existing, err := s.records.GetRecord(ctx, datasetID, collection, id)
+	if err != nil {
+		return domain.Record{}, err
+	}
+	merged := make(map[string]any, len(existing.Data)+len(patch))
+	for k, v := range existing.Data {
+		merged[k] = v
+	}
+	for k, v := range patch {
+		merged[k] = v
+	}
+	existing.Data = merged
+	return s.records.UpdateRecord(ctx, existing, expectedVersion)
+}
+
+func (s *CoreService) DeleteRecord(ctx context.Context, p domain.Principal, datasetID, collection, id string) (domain.Tombstone, error) {
+	if err := requireCap(p, domain.CapRecordsWrite); err != nil {
+		return domain.Tombstone{}, err
+	}
+	return s.records.DeleteRecord(ctx, datasetID, collection, id)
+}
+
+// SubmitIntake processes Mode B cross-dataset MutationBinding / IntakeEnvelope submissions idempotently.
+func (s *CoreService) SubmitIntake(ctx context.Context, p domain.Principal, datasetID, bindingName string, env domain.IntakeEnvelope) (domain.Record, bool, error) {
+	if err := requireCap(p, domain.CapMutationIntake); err != nil {
+		return domain.Record{}, false, err
+	}
+	if err := env.Validate(); err != nil {
+		return domain.Record{}, false, err
+	}
+	s.mu.RLock()
+	b, ok := s.bindings[datasetID][bindingName]
+	s.mu.RUnlock()
+	if !ok {
+		return domain.Record{}, false, fmt.Errorf("%w: mutation binding %q not found", domain.ErrNotFound, bindingName)
+	}
+	if b.HoneypotField != "" {
+		if hp, present := env.Payload[b.HoneypotField]; present && strings.TrimSpace(fmt.Sprint(hp)) != "" {
+			return domain.Record{}, false, fmt.Errorf("%w: honeypot rejected", domain.ErrValidation)
+		}
+		delete(env.Payload, b.HoneypotField)
+	}
+	model, err := s.getModel(ctx, datasetID)
+	if err != nil {
+		return domain.Record{}, false, err
+	}
+	if err := model.ValidateRecord(b.Collection, env.Payload, false); err != nil {
+		return domain.Record{}, false, err
+	}
+	newRecID := newID("in")
+	if strings.TrimSpace(env.IdempotencyKey) != "" {
+		existingID, exists, err := s.records.RecordIdempotency(ctx, datasetID, bindingName+":"+env.IdempotencyKey, newRecID)
+		if err != nil {
+			return domain.Record{}, false, err
+		}
+		if exists {
+			rec, err := s.records.GetRecord(ctx, datasetID, b.Collection, existingID)
+			return rec, true, err
+		}
+	}
+	rec, err := s.records.CreateRecord(ctx, domain.Record{
+		ID:         newRecID,
+		DatasetID:  datasetID,
+		Collection: b.Collection,
+		Data:       env.Payload,
+	})
+	return rec, false, err
+}
+
+// ExecuteAction dispatches a registered Module non-CRUD action with capability enforcement.
+func (s *CoreService) ExecuteAction(ctx context.Context, p domain.Principal, datasetID, fullAction string, input json.RawMessage) (any, error) {
+	s.mu.RLock()
+	act, ok := s.actions[fullAction]
+	s.mu.RUnlock()
+	if !ok {
+		return nil, fmt.Errorf("%w: unknown action %q", domain.ErrNotFound, fullAction)
+	}
+	if err := requireCap(p, act.cap); err != nil {
+		return nil, err
+	}
+	return act.handler(ctx, ports.ActionRequest{
+		DatasetID: datasetID,
+		Action:    fullAction,
+		Principal: p,
+		Input:     input,
+	})
+}
+
+func (s *CoreService) ExportSnapshot(ctx context.Context, p domain.Principal, datasetID string, sinceRevision int64) (domain.Snapshot, error) {
+	if err := requireCap(p, domain.CapSnapshotRead); err != nil {
+		return domain.Snapshot{}, err
+	}
+	return s.snapshots.ExportSnapshot(ctx, datasetID, sinceRevision)
+}
+
+func (s *CoreService) ApplySnapshot(ctx context.Context, p domain.Principal, snap domain.Snapshot) error {
+	if err := requireCap(p, domain.CapSnapshotWrite); err != nil {
+		return err
+	}
+	return s.snapshots.ApplySnapshot(ctx, snap)
+}
+
+// BuildOpenAPI generates a deterministic OpenAPI 3.1 YAML document from active datasets and modules.
+func (s *CoreService) BuildOpenAPI(ctx context.Context, p domain.Principal, basePath string) (string, error) {
+	datasets, err := s.ListDatasets(ctx, p)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	b.WriteString("openapi: 3.1.0\n")
+	b.WriteString("info:\n  title: fastygo/server\n  version: 0.1.0\n")
+	b.WriteString("paths:\n")
+	b.WriteString("  /healthz:\n    get:\n      summary: Liveness probe\n")
+	b.WriteString("  " + basePath + "/capabilities:\n    get:\n      summary: Server capabilities and registered modules\n")
+	for _, ds := range datasets {
+		b.WriteString(fmt.Sprintf("  %s/datasets/%s/snapshot:\n    get:\n      summary: Export snapshot for %s\n", basePath, ds.ID, ds.ID))
+		if m, err := s.getModel(ctx, ds.ID); err == nil {
+			cols := append([]entity.Collection(nil), m.Collections...)
+			sort.Slice(cols, func(i, j int) bool { return cols[i].Name < cols[j].Name })
+			for _, col := range cols {
+				b.WriteString(fmt.Sprintf("  %s/datasets/%s/collections/%s/records:\n    get:\n      summary: List %s records\n", basePath, ds.ID, col.Name, col.Name))
+			}
+		}
+	}
+	return b.String(), nil
+}
+
+func newID(prefix string) string {
+	var raw [8]byte
+	_, _ = rand.Read(raw[:])
+	return prefix + "_" + hex.EncodeToString(raw[:])
+}

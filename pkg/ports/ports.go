@@ -1,0 +1,72 @@
+package ports
+
+import (
+	"context"
+	"encoding/json"
+
+	"github.com/fastygo/server/pkg/domain"
+)
+
+// DatasetStore persists isolated datasets and their active Entity v3 schemas.
+type DatasetStore interface {
+	ListDatasets(ctx context.Context) ([]domain.Dataset, error)
+	GetDataset(ctx context.Context, id string) (domain.Dataset, error)
+	SaveDataset(ctx context.Context, ds domain.Dataset) error
+	DeleteDataset(ctx context.Context, id string) error
+}
+
+// RecordStore persists dynamic schema-driven records with optimistic concurrency and tombstones.
+type RecordStore interface {
+	ListRecords(ctx context.Context, datasetID, collection string) ([]domain.Record, error)
+	GetRecord(ctx context.Context, datasetID, collection, id string) (domain.Record, error)
+	CreateRecord(ctx context.Context, rec domain.Record) (domain.Record, error)
+	UpdateRecord(ctx context.Context, rec domain.Record, expectedVersion int64) (domain.Record, error)
+	DeleteRecord(ctx context.Context, datasetID, collection, id string) (domain.Tombstone, error)
+	RecordIdempotency(ctx context.Context, datasetID, key, recordID string) (existingRecordID string, alreadyExists bool, err error)
+}
+
+// SnapshotStore exports full/delta snapshots (with tombstones) and applies them atomically.
+type SnapshotStore interface {
+	ExportSnapshot(ctx context.Context, datasetID string, sinceRevision int64) (domain.Snapshot, error)
+	ApplySnapshot(ctx context.Context, snap domain.Snapshot) error
+}
+
+// MediaStore persists content-addressed binary blobs by sha256 digest.
+type MediaStore interface {
+	PutBlob(ctx context.Context, data []byte) (digest string, err error)
+	GetBlob(ctx context.Context, digest string) ([]byte, error)
+}
+
+// JobQueue enqueues asynchronous domain jobs (stage rules, scheduled publishing, notifications).
+type JobQueue interface {
+	Enqueue(ctx context.Context, job domain.Job) error
+	Dequeue(ctx context.Context) (domain.Job, bool, error)
+	Len() int
+}
+
+// ActionRequest passes a validated non-CRUD domain action call to a registered Module.
+type ActionRequest struct {
+	DatasetID string
+	Action    string
+	Principal domain.Principal
+	Input     json.RawMessage
+}
+
+// ActionHandler executes one non-CRUD domain action.
+type ActionHandler func(ctx context.Context, req ActionRequest) (any, error)
+
+// MCPToolSpec describes an MCP tool exposed by a domain Module.
+type MCPToolSpec struct {
+	Name        string
+	Description string
+	RequiredCap domain.Capability
+	Action      string
+}
+
+// Module is the Open/Closed extension point for domain packs such as fastygo/cms and fastygo/crm.
+type Module interface {
+	Name() string
+	Actions() map[string]ActionHandler
+	ActionCapabilities() map[string]domain.Capability
+	MCPTools() []MCPToolSpec
+}
