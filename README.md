@@ -4,6 +4,17 @@ Headless, client-agnostic Go server core built for **Laravel Go + Entity v3 (`ur
 
 Zero UI, zero hardcoded domain collections. Importable as a Go library (embedded in SSR starters, `fastygo/cms`, or `fastygo/crm`) or runnable as a standalone single binary.
 
+## Storage Drivers & Cross-DB Migration
+
+Built on standard `database/sql` + a single shared `pkg/store/sqlstore` engine with thin SQL dialects:
+
+- `pkg/store/memory` (`memory://`) — thread-safe in-memory store for unit tests and ephemeral runs
+- `pkg/store/sqlite` (`sqlite:///path/to/data.db`) — pure-Go zero-CGO SQLite (`modernc.org/sqlite`, WAL + `busy_timeout`)
+- `pkg/store/postgres` (`postgres://...`) — PostgreSQL via `pgx/v5/stdlib` (`JSONB`, `BYTEA`, `$1` placeholders)
+- `pkg/store/mariadb` (`mariadb://...` / `mysql://...`) — MariaDB / MySQL via `go-sql-driver/mysql` (`InnoDB`, `utf8mb4`)
+- `pkg/store/migrate` — portable cross-driver migration (`CopyDataset`, `CopyAll`) via versioned `Snapshot` + `FingerprintV3` verification
+- `pkg/store/storetest` — shared contract test suite (`RunContractSuite`) for all drivers
+
 ## Architecture & SLOs
 
 See [`.project/README.md`](./.project/README.md) for ADRs and SLOs.
@@ -14,8 +25,15 @@ See [`.project/README.md`](./.project/README.md) for ADRs and SLOs.
 bash scripts/push-gate.sh
 ```
 
+To run the live contract test suite against PostgreSQL or MariaDB:
+
+```bash
+FASTYGO_POSTGRES_DSN="postgres://..." go test -race ./pkg/store/postgres
+FASTYGO_MARIADB_DSN="mariadb://user:pass@tcp(127.0.0.1:3306)/app" go test -race ./pkg/store/mariadb
+```
+
 ## Quickstart
 
 ```bash
-go run ./cmd/fastygo-server --listen 127.0.0.1:8080 --offline
+go run ./cmd/fastygo-server --listen 127.0.0.1:8080 --dsn sqlite://./fastygo.db --offline
 ```

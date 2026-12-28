@@ -70,3 +70,13 @@ type Module interface {
 	ActionCapabilities() map[string]domain.Capability
 	MCPTools() []MCPToolSpec
 }
+
+// Store is the composite persistence contract implemented by memory, sqlite, postgres, and mariadb drivers.
+type Store interface {
+	DatasetStore
+	RecordStore
+	SnapshotStore
+	MediaStore
+	JobQueue
+	Close() error
+}

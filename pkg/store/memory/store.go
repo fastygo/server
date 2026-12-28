@@ -356,3 +356,5 @@ func cloneRecord(r domain.Record) domain.Record {
 	}
 	return cp
 }
+
+func (s *Store) Close() error { return nil }
