@@ -20,6 +20,7 @@ func RunContractSuite(t *testing.T, newStore Factory) {
 	runIndexSuite(t, newStore)
 	runQueueSuite(t, newStore)
 	runQuerySuite(t, newStore)
+	runSyncSuite(t, newStore)
 
 	t.Run("DatasetLifecycle", func(t *testing.T) {
 		ctx := context.Background()

@@ -37,6 +37,12 @@ func (s *Store) createExtensions(ctx context.Context) error {
 	); err != nil {
 		return err
 	}
+	if err := s.execAll(ctx,
+		s.extTable("fastygo_sync_conflicts", `dataset_id {id} NOT NULL, collection {id} NOT NULL, id {id} NOT NULL,
+			conflict_json {text} NOT NULL, PRIMARY KEY (dataset_id, collection, id)`),
+	); err != nil {
+		return err
+	}
 	if err := s.createIndexed(ctx, "fastygo_index_entries", `dataset_id {id} NOT NULL, collection {id} NOT NULL, name {id} NOT NULL,
 			record_id {id} NOT NULL, idx_key {key} NOT NULL, uniq_key {key} NULL,
 			PRIMARY KEY (dataset_id, collection, name, record_id),

@@ -596,6 +596,8 @@ func (s *CoreService) BuildOpenAPI(ctx context.Context, p domain.Principal, base
 		route(dp+"/schema", "put", "Replace the Entity v3 schema of "+ds.ID)
 		route(dp+"/indexes", "post", "Declare a record index on "+ds.ID)
 		route(dp+"/snapshot", "get", "Export snapshot for "+ds.ID, "post", "Apply snapshot to "+ds.ID)
+		route(dp+"/conflicts", "get", "List sync conflicts of "+ds.ID)
+		route(dp+"/conflicts/{collection}/{id}", "delete", "Resolve a sync conflict of "+ds.ID)
 		route(dp+"/jobs/dead", "get", "List dead jobs of "+ds.ID)
 		route(dp+"/jobs/dead/{id}/retry", "post", "Retry a dead job of "+ds.ID)
 		if m, err := s.getModel(ctx, ds.ID); err == nil {

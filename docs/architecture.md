@@ -56,6 +56,10 @@ flowchart TD
 3. Mounts live in process memory, so every instance must mount on startup. Snapshot import bypasses guards.
 4. Modules change data inside `CoreService.WithinTx` and emit events with `CoreService.PublishEvent`.
 
+## Sync
+
+Snapshots and deltas replicate one dataset between replicas. An incoming record replaces an older local version. At the same version an identical replay is ignored and a diverging edit is rejected and stored as a sync conflict for the host to resolve.
+
 ## Storage
 
 SQL drivers share `pkg/store/sqlstore`. Writers are serialized by a transaction lock row. PostgreSQL and MariaDB support several processes on one database. MariaDB record IDs are case-insensitive and limited to 63 characters.

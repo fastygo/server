@@ -23,6 +23,7 @@ type Store struct {
 	blobs       map[string][]byte
 	jobs        []queuedJob
 	indexDefs   indexSet
+	conflicts   map[string]map[string]domain.SyncConflict // dataset -> collection/id
 }
 
 func NewStore() *Store {
@@ -33,6 +34,7 @@ func NewStore() *Store {
 		idempotency: make(map[string]map[string]string),
 		blobs:       make(map[string][]byte),
 		indexDefs:   make(indexSet),
+		conflicts:   make(map[string]map[string]domain.SyncConflict),
 	}
 }
 
@@ -106,6 +108,7 @@ func (s *Store) DeleteDataset(ctx context.Context, id string) error {
 	delete(s.tombstones, id)
 	delete(s.idempotency, id)
 	delete(s.indexDefs, id)
+	delete(s.conflicts, id)
 	return nil
 }
 
@@ -330,13 +333,23 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 		nextCols[colName] = cp
 	}
 	nextTbs := append([]domain.Tombstone(nil), s.tombstones[snap.DatasetID]...)
+	var conflicts []domain.SyncConflict
 	for colName, rows := range snap.Collections {
 		if _, ok := nextCols[colName]; !ok {
 			nextCols[colName] = make(map[string]domain.Record)
 		}
 		for _, r := range rows {
-			if existing, exists := nextCols[colName][r.ID]; exists && r.Version < existing.Version {
-				return fmt.Errorf("%w: snapshot record %s/%s version %d < local %d", domain.ErrVersionConflict, colName, r.ID, r.Version, existing.Version)
+			if existing, exists := nextCols[colName][r.ID]; exists {
+				decision, err := domain.DecideMerge(existing, r)
+				if err != nil {
+					return err
+				}
+				if decision == domain.MergeConflict {
+					conflicts = append(conflicts, domain.NewSyncConflict(cloneRecord(existing), cloneRecord(r)))
+				}
+				if decision != domain.MergeApply {
+					continue
+				}
 			}
 			deletedLater := false
 			kept := nextTbs[:0:0]
@@ -356,6 +369,13 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 			}
 			nextCols[colName][r.ID] = cloneRecord(r)
 		}
+	}
+	if len(conflicts) > 0 {
+		// Conflicts outlive the rejected import when this call owns the transaction.
+		if !s.inTx(ctx) {
+			s.recordConflicts(conflicts)
+		}
+		return &domain.SyncConflictError{Conflicts: conflicts}
 	}
 	for _, tb := range snap.Tombstones {
 		if colMap, ok := nextCols[tb.Collection]; ok {

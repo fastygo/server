@@ -31,6 +31,12 @@ paths:
       summary: Export snapshot for app
     post:
       summary: Apply snapshot to app
+  /api/v1/datasets/app/conflicts:
+    get:
+      summary: List sync conflicts of app
+  /api/v1/datasets/app/conflicts/{collection}/{id}:
+    delete:
+      summary: Resolve a sync conflict of app
   /api/v1/datasets/app/jobs/dead:
     get:
       summary: List dead jobs of app

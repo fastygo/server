@@ -78,7 +78,7 @@ func TestMariaDBLiveContractSuite(t *testing.T) {
 		if err != nil {
 			t.Fatalf("mariadb.Open: %v", err)
 		}
-		for _, tbl := range []string{"fastygo_jobs", "fastygo_media_blobs", "fastygo_idempotency", "fastygo_tombstones", "fastygo_records", "fastygo_datasets", "fastygo_index_defs", "fastygo_index_entries", "fastygo_job_state"} {
+		for _, tbl := range []string{"fastygo_jobs", "fastygo_media_blobs", "fastygo_idempotency", "fastygo_tombstones", "fastygo_records", "fastygo_datasets", "fastygo_index_defs", "fastygo_index_entries", "fastygo_job_state", "fastygo_sync_conflicts"} {
 			if _, err := st.DB().Exec(`TRUNCATE TABLE ` + tbl); err != nil {
 				t.Fatalf("truncate %s: %v", tbl, err)
 			}
@@ -97,7 +97,7 @@ func TestLiveConcurrency(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	for _, tbl := range []string{"fastygo_jobs", "fastygo_media_blobs", "fastygo_idempotency", "fastygo_tombstones", "fastygo_records", "fastygo_datasets", "fastygo_index_defs", "fastygo_index_entries", "fastygo_job_state"} {
+	for _, tbl := range []string{"fastygo_jobs", "fastygo_media_blobs", "fastygo_idempotency", "fastygo_tombstones", "fastygo_records", "fastygo_datasets", "fastygo_index_defs", "fastygo_index_entries", "fastygo_job_state", "fastygo_sync_conflicts"} {
 		if _, err := a.DB().Exec(`TRUNCATE TABLE ` + tbl); err != nil {
 			t.Fatalf("truncate %s: %v", tbl, err)
 		}

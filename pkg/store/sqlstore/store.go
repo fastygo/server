@@ -283,7 +283,7 @@ func (s *Store) saveDataset(ctx context.Context, ds domain.Dataset) error {
 func (s *Store) DeleteDataset(ctx context.Context, id string) error {
 	return s.WithinTx(ctx, func(txCtx context.Context) error {
 		ex := s.conn(txCtx)
-		for _, table := range []string{"fastygo_records", "fastygo_tombstones", "fastygo_idempotency", "fastygo_index_defs", "fastygo_index_entries"} {
+		for _, table := range []string{"fastygo_records", "fastygo_tombstones", "fastygo_idempotency", "fastygo_index_defs", "fastygo_index_entries", "fastygo_sync_conflicts"} {
 			if _, err := ex.ExecContext(txCtx, s.q("DELETE FROM "+table+" WHERE dataset_id = ?"), id); err != nil {
 				return err
 			}
@@ -563,7 +563,7 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 	if err := snap.Validate(); err != nil {
 		return err
 	}
-	return s.WithinTx(ctx, func(txCtx context.Context) error {
+	err := s.WithinTx(ctx, func(txCtx context.Context) error {
 		ex := s.conn(txCtx)
 		var currentFP string
 		var currentRev int64
@@ -580,18 +580,24 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 			return fmt.Errorf("%w: dataset has %s, snapshot has %s", domain.ErrFingerprintMismatch, currentFP, snap.EntityFingerprint)
 		}
 
+		var conflicts []domain.SyncConflict
 		for col, list := range snap.Collections {
 			for _, rec := range list {
-				var existingVersion int64
-				err := ex.QueryRowContext(txCtx, s.q(
-					`SELECT version FROM fastygo_records WHERE dataset_id = ? AND collection = ? AND id = ?`,
-				), snap.DatasetID, col, rec.ID).Scan(&existingVersion)
-				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				existing, err := s.GetRecord(txCtx, snap.DatasetID, col, rec.ID)
+				if err != nil && !errors.Is(err, domain.ErrNotFound) {
 					return err
 				}
-				if err == nil && rec.Version < existingVersion {
-					return fmt.Errorf("%w: snapshot record %s/%s v%d older than current v%d",
-						domain.ErrVersionConflict, col, rec.ID, rec.Version, existingVersion)
+				if err == nil {
+					decision, err := domain.DecideMerge(existing, rec)
+					if err != nil {
+						return err
+					}
+					if decision == domain.MergeConflict {
+						conflicts = append(conflicts, domain.NewSyncConflict(existing, rec))
+					}
+					if decision != domain.MergeApply {
+						continue
+					}
 				}
 
 				var deletedRev int64
@@ -621,6 +627,10 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 					return err
 				}
 			}
+		}
+
+		if len(conflicts) > 0 {
+			return &domain.SyncConflictError{Conflicts: conflicts}
 		}
 
 		for _, tb := range snap.Tombstones {
@@ -661,6 +671,14 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 		}
 		return nil
 	})
+	// Persist conflicts after the rejected import rolled back, unless an outer transaction owns ctx.
+	var ce *domain.SyncConflictError
+	if _, nested := ctx.Value(txKey{}).(*sql.Tx); !nested && errors.As(err, &ce) {
+		if recErr := s.RecordSyncConflicts(ctx, ce.Conflicts); recErr != nil {
+			return errors.Join(err, recErr)
+		}
+	}
+	return err
 }
 
 // --- MediaStore ---

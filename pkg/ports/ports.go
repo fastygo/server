@@ -45,6 +45,13 @@ type SnapshotStore interface {
 	ApplySnapshot(ctx context.Context, snap domain.Snapshot) error
 }
 
+// ConflictStore keeps sync conflicts detected by ApplySnapshot until the host resolves them.
+type ConflictStore interface {
+	RecordSyncConflicts(ctx context.Context, conflicts []domain.SyncConflict) error
+	ListSyncConflicts(ctx context.Context, datasetID string) ([]domain.SyncConflict, error)
+	ResolveSyncConflict(ctx context.Context, datasetID, collection, id string) error
+}
+
 // MediaStore persists content-addressed binary blobs by sha256 digest.
 type MediaStore interface {
 	PutBlob(ctx context.Context, data []byte) (digest string, err error)

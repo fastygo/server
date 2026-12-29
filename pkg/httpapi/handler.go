@@ -286,6 +286,23 @@ func (h *Handler) registerRoutes() {
 		writeJSON(w, http.StatusOK, snap)
 	})
 
+	h.mux.HandleFunc("GET "+bp+"/datasets/{dataset}/conflicts", func(w http.ResponseWriter, r *http.Request) {
+		list, err := h.svc.SyncConflicts(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"))
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"conflicts": list})
+	})
+
+	h.mux.HandleFunc("DELETE "+bp+"/datasets/{dataset}/conflicts/{collection}/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if err := h.svc.ResolveSyncConflict(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("collection"), r.PathValue("id")); err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "resolved"})
+	})
+
 	h.mux.HandleFunc("POST "+bp+"/datasets/{dataset}/snapshot", func(w http.ResponseWriter, r *http.Request) {
 		var snap domain.Snapshot
 		if err := json.NewDecoder(r.Body).Decode(&snap); err != nil {
@@ -323,6 +340,11 @@ func writeErr(w http.ResponseWriter, err error) {
 		code = http.StatusConflict
 	case errors.Is(err, domain.ErrValidation):
 		code = http.StatusBadRequest
+	}
+	var ce *domain.SyncConflictError
+	if errors.As(err, &ce) {
+		writeJSON(w, code, map[string]any{"error": err.Error(), "conflicts": ce.Conflicts})
+		return
 	}
 	writeJSON(w, code, map[string]string{"error": err.Error()})
 }

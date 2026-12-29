@@ -10,6 +10,7 @@
 | Transactional writes | Yes | Yes | Yes |
 | Idempotent intake | Yes | No | Uses core |
 | Snapshots and tombstones | Yes | Uses core | Uses core |
+| Sync conflict detection | Yes | Uses core | Uses core |
 | Indexes and pagination | Yes | Slug, redirect, navigation | Dedupe, timeline, stale scan |
 | Transactional outbox events | Yes | Content events | Promotion events |
 | Write guards when mounted | Enforces | Status, slug, revisions | Stage, pipeline, audit |
@@ -49,8 +50,8 @@
 | List, get, and query records | `records.read` |
 | Create, patch, and delete records | `records.write` |
 | Submit intake | `mutation.intake` |
-| Export snapshot | `snapshot.read` |
-| Apply snapshot | `snapshot.write` |
+| Export snapshot, list sync conflicts | `snapshot.read` |
+| Apply snapshot, resolve sync conflicts | `snapshot.write` |
 | Inspect and retry dead jobs | `schema.write` |
 | `cms.routes.resolve`, `cms.tree.build` | `records.read` |
 | `cms.publish`, `cms.unpublish`, `cms.transition`, `cms.rollback`, `cms.slug.rename` | `records.write` |
