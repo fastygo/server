@@ -17,8 +17,9 @@
 - Background job worker (`outbox.Worker`) with signed webhook delivery and dead-job administration.
 - Cross-handle concurrency suite (`storetest.RunConcurrencySuite`) for SQLite, PostgreSQL, and MariaDB; consistent snapshot export.
 - Opt-in 100,000 record load test (`FASTYGO_LOAD_TEST=1 go test -run TestLoad100k -v ./pkg/store/factory`).
+- Contract tests with golden fixtures for Entity v3, REST, OpenAPI, and MCP (`pkg/contract`).
 
 ## Planned / Not Yet Implemented
-- Full dynamic OpenAPI generation covering module actions and intake bindings.
 - Direct dependency on `go.laravel.com` runtime (standalone binary currently serves pure `net/http`; host apps mount via `pkg/mount`).
 - Live PostgreSQL / MariaDB CI service containers (dialect contracts run in unit tests; live suites require `FASTYGO_TEST_*_DSN` + `FASTYGO_TEST_ALLOW_TRUNCATE=1`).
+- Full conformance with the `smarty-cab/entity` reference: optional `$schema`, reference fingerprint, formats, defaults, and relation semantics.

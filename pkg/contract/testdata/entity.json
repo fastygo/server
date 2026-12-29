@@ -1,0 +1,19 @@
+{
+  "$schema": "urn:smarty-cab:entity:3",
+  "version": 3,
+  "name": "contract",
+  "collections": [
+    {
+      "name": "notes",
+      "fields": [
+        {"name": "title", "type": "string", "required": true},
+        {"name": "state", "type": "enum", "options": [{"value": "draft"}, {"value": "done"}]},
+        {"name": "amount", "type": "money"},
+        {"name": "rate", "type": "decimal"},
+        {"name": "owner", "type": "belongsTo"},
+        {"name": "tags", "type": "manyToMany"},
+        {"name": "email", "type": "email"}
+      ]
+    }
+  ]
+}

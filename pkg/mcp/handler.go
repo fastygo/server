@@ -73,14 +73,24 @@ func (h *Handler) dispatch(ctx context.Context, p domain.Principal, req rpcReque
 		}, nil
 
 	case "tools/list":
-		tools := []map[string]string{
-			{"name": "datasets.list", "description": "List datasets"},
-			{"name": "records.list", "description": "List records in a dataset collection (PII-safe)"},
-			{"name": "records.query", "description": "Query a filtered page of records (PII-safe)"},
-			{"name": "records.create", "description": "Create a validated Entity v3 record"},
+		str := map[string]string{"type": "string"}
+		obj := map[string]string{"type": "object"}
+		tool := func(name, desc string, props map[string]any, required ...string) map[string]any {
+			schema := map[string]any{"type": "object", "properties": props}
+			if len(required) > 0 {
+				schema["required"] = required
+			}
+			return map[string]any{"name": name, "description": desc, "inputSchema": schema}
+		}
+		tools := []map[string]any{
+			tool("datasets.list", "List datasets", map[string]any{}),
+			tool("records.list", "List records in a dataset collection (PII-safe)", map[string]any{"datasetId": str, "collection": str}, "datasetId", "collection"),
+			tool("records.query", "Query a filtered page of records (PII-safe)", map[string]any{"datasetId": str, "collection": str,
+				"filter": obj, "limit": map[string]string{"type": "integer"}, "cursor": str}, "datasetId", "collection"),
+			tool("records.create", "Create a validated Entity v3 record", map[string]any{"datasetId": str, "collection": str, "id": str, "data": obj}, "datasetId", "collection", "data"),
 		}
 		for _, mt := range h.svc.ModuleMCPTools() {
-			tools = append(tools, map[string]string{"name": mt.Name, "description": mt.Description})
+			tools = append(tools, tool(mt.Name, mt.Description, map[string]any{"datasetId": str, "input": obj}, "datasetId"))
 		}
 		return map[string]any{"tools": tools}, nil
 

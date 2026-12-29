@@ -17,20 +17,24 @@ const SchemaURI = "urn:smarty-cab:entity:3"
 var nameRe = regexp.MustCompile(`^[a-z][a-zA-Z0-9_-]{0,63}$`)
 
 var validFieldTypes = map[string]bool{
-	"string":    true,
-	"text":      true,
-	"integer":   true,
-	"number":    true,
-	"boolean":   true,
-	"date":      true,
-	"datetime":  true,
-	"timestamp": true,
-	"email":     true,
-	"url":       true,
-	"enum":      true,
-	"json":      true,
-	"relation":  true,
-	"ulid":      true,
+	"string":     true,
+	"text":       true,
+	"integer":    true,
+	"number":     true,
+	"boolean":    true,
+	"date":       true,
+	"datetime":   true,
+	"timestamp":  true,
+	"email":      true,
+	"url":        true,
+	"enum":       true,
+	"json":       true,
+	"relation":   true,
+	"ulid":       true,
+	"decimal":    true,
+	"money":      true,
+	"belongsTo":  true,
+	"manyToMany": true,
 }
 
 // Model is the typed projection of an Entity v3 application schema.
@@ -55,6 +59,24 @@ type Field struct {
 	Required bool     `json:"required,omitempty"`
 	PII      bool     `json:"pii,omitempty"`
 	Values   []string `json:"values,omitempty"`
+	Options  []Option `json:"options,omitempty"`
+}
+
+// Option is an enum choice in the reference Entity v3 format.
+type Option struct {
+	Value string `json:"value"`
+}
+
+// EnumValues returns the accepted enum values from either values or options.
+func (f Field) EnumValues() []string {
+	if len(f.Values) > 0 {
+		return f.Values
+	}
+	out := make([]string, 0, len(f.Options))
+	for _, o := range f.Options {
+		out = append(out, o.Value)
+	}
+	return out
 }
 
 // Gate performs fail-closed offline Entity v3 validation and canonical fingerprinting.
@@ -101,8 +123,18 @@ func (Gate) ParseAndValidate(raw json.RawMessage) (Model, string, error) {
 			if !validFieldTypes[f.Type] {
 				return Model{}, "", fmt.Errorf("%w: unsupported field type %q", domain.ErrValidation, f.Type)
 			}
-			if f.Type == "enum" && len(f.Values) == 0 {
-				return Model{}, "", fmt.Errorf("%w: enum field %q requires values", domain.ErrValidation, f.Name)
+			if f.Type == "enum" {
+				vals := f.EnumValues()
+				if len(vals) == 0 {
+					return Model{}, "", fmt.Errorf("%w: enum field %q requires values", domain.ErrValidation, f.Name)
+				}
+				seen := map[string]bool{}
+				for _, v := range vals {
+					if seen[v] {
+						return Model{}, "", fmt.Errorf("%w: duplicate enum value %q in %q", domain.ErrValidation, v, f.Name)
+					}
+					seen[v] = true
+				}
 			}
 		}
 	}
@@ -178,7 +210,7 @@ func (m Model) ValidateRecord(collection string, data map[string]any, isPatch bo
 				return fmt.Errorf("%w: enum field %q must be string", domain.ErrValidation, k)
 			}
 			matched := false
-			for _, allowed := range f.Values {
+			for _, allowed := range f.EnumValues() {
 				if allowed == sv {
 					matched = true
 					break
@@ -253,7 +285,7 @@ func (c Collection) StripPII(data map[string]any) map[string]any {
 
 func validateFieldType(name, fieldType string, val any) error {
 	switch fieldType {
-	case "string", "text", "email", "url", "ulid", "date", "datetime", "timestamp", "relation":
+	case "string", "text", "email", "url", "ulid", "date", "datetime", "timestamp", "relation", "decimal", "belongsTo":
 		if _, ok := val.(string); !ok {
 			return fmt.Errorf("%w: field %q expects %s, got %T", domain.ErrValidation, name, fieldType, val)
 		}
@@ -261,7 +293,13 @@ func validateFieldType(name, fieldType string, val any) error {
 		if _, ok := val.(bool); !ok {
 			return fmt.Errorf("%w: field %q expects boolean, got %T", domain.ErrValidation, name, val)
 		}
-	case "integer":
+	case "manyToMany":
+		switch val.(type) {
+		case []any, []string:
+			return nil
+		}
+		return fmt.Errorf("%w: field %q expects manyToMany list, got %T", domain.ErrValidation, name, val)
+	case "integer", "money":
 		switch n := val.(type) {
 		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
 			return nil

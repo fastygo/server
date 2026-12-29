@@ -568,20 +568,55 @@ func (s *CoreService) BuildOpenAPI(ctx context.Context, p domain.Principal, base
 	if err != nil {
 		return "", err
 	}
+	s.mu.RLock()
+	actions := make([]string, 0, len(s.actions))
+	for name := range s.actions {
+		actions = append(actions, name)
+	}
+	s.mu.RUnlock()
+	sort.Strings(actions)
+
 	var b strings.Builder
 	b.WriteString("openapi: 3.1.0\n")
 	b.WriteString("info:\n  title: fastygo/server\n  version: 0.1.0\n")
 	b.WriteString("paths:\n")
-	b.WriteString("  /healthz:\n    get:\n      summary: Liveness probe\n")
-	b.WriteString("  " + basePath + "/capabilities:\n    get:\n      summary: Server capabilities and registered modules\n")
+	route := func(path string, ops ...string) {
+		b.WriteString("  " + path + ":\n")
+		for i := 0; i+1 < len(ops); i += 2 {
+			b.WriteString(fmt.Sprintf("    %s:\n      summary: %s\n", ops[i], ops[i+1]))
+		}
+	}
+	route("/healthz", "get", "Liveness probe")
+	route("/readyz", "get", "Readiness probe")
+	route("/mcp", "post", "MCP JSON-RPC endpoint")
+	route(basePath+"/capabilities", "get", "Server capabilities and registered modules")
+	route(basePath+"/datasets", "get", "List datasets", "post", "Create a dataset")
 	for _, ds := range datasets {
-		b.WriteString(fmt.Sprintf("  %s/datasets/%s/snapshot:\n    get:\n      summary: Export snapshot for %s\n", basePath, ds.ID, ds.ID))
+		dp := basePath + "/datasets/" + ds.ID
+		route(dp+"/schema", "put", "Replace the Entity v3 schema of "+ds.ID)
+		route(dp+"/indexes", "post", "Declare a record index on "+ds.ID)
+		route(dp+"/snapshot", "get", "Export snapshot for "+ds.ID, "post", "Apply snapshot to "+ds.ID)
+		route(dp+"/jobs/dead", "get", "List dead jobs of "+ds.ID)
+		route(dp+"/jobs/dead/{id}/retry", "post", "Retry a dead job of "+ds.ID)
 		if m, err := s.getModel(ctx, ds.ID); err == nil {
 			cols := append([]entity.Collection(nil), m.Collections...)
 			sort.Slice(cols, func(i, j int) bool { return cols[i].Name < cols[j].Name })
 			for _, col := range cols {
-				b.WriteString(fmt.Sprintf("  %s/datasets/%s/collections/%s/records:\n    get:\n      summary: List %s records\n", basePath, ds.ID, col.Name, col.Name))
+				cp := dp + "/collections/" + col.Name + "/records"
+				route(cp, "get", "List "+col.Name+" records", "post", "Create a "+col.Name+" record")
+				route(cp+"/{id}", "get", "Read a "+col.Name+" record", "patch", "Update a "+col.Name+" record", "delete", "Delete a "+col.Name+" record")
 			}
+		}
+		bindings := make([]string, 0, len(ds.Bindings))
+		for name := range ds.Bindings {
+			bindings = append(bindings, name)
+		}
+		sort.Strings(bindings)
+		for _, name := range bindings {
+			route(dp+"/mutations/"+name, "post", "Submit intake "+name)
+		}
+		for _, name := range actions {
+			route(dp+"/actions/"+name, "post", "Run action "+name)
 		}
 	}
 	return b.String(), nil

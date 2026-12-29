@@ -62,7 +62,7 @@ func (r *Requirements) Values(collection, field string, values ...string) *Requi
 		return r
 	}
 	for _, v := range values {
-		if !slices.Contains(f.Values, v) {
+		if !slices.Contains(f.EnumValues(), v) {
 			r.fail("enum %q in %q lacks value %q", field, collection, v)
 		}
 	}

@@ -1,0 +1,57 @@
+openapi: 3.1.0
+info:
+  title: fastygo/server
+  version: 0.1.0
+paths:
+  /healthz:
+    get:
+      summary: Liveness probe
+  /readyz:
+    get:
+      summary: Readiness probe
+  /mcp:
+    post:
+      summary: MCP JSON-RPC endpoint
+  /api/v1/capabilities:
+    get:
+      summary: Server capabilities and registered modules
+  /api/v1/datasets:
+    get:
+      summary: List datasets
+    post:
+      summary: Create a dataset
+  /api/v1/datasets/app/schema:
+    put:
+      summary: Replace the Entity v3 schema of app
+  /api/v1/datasets/app/indexes:
+    post:
+      summary: Declare a record index on app
+  /api/v1/datasets/app/snapshot:
+    get:
+      summary: Export snapshot for app
+    post:
+      summary: Apply snapshot to app
+  /api/v1/datasets/app/jobs/dead:
+    get:
+      summary: List dead jobs of app
+  /api/v1/datasets/app/jobs/dead/{id}/retry:
+    post:
+      summary: Retry a dead job of app
+  /api/v1/datasets/app/collections/notes/records:
+    get:
+      summary: List notes records
+    post:
+      summary: Create a notes record
+  /api/v1/datasets/app/collections/notes/records/{id}:
+    get:
+      summary: Read a notes record
+    patch:
+      summary: Update a notes record
+    delete:
+      summary: Delete a notes record
+  /api/v1/datasets/app/mutations/form:
+    post:
+      summary: Submit intake form
+  /api/v1/datasets/app/actions/demo.ping:
+    post:
+      summary: Run action demo.ping

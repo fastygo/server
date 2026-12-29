@@ -1,0 +1,108 @@
+{
+  "action": {
+    "id": "number",
+    "jsonrpc": "string",
+    "result": {
+      "pong": "string"
+    }
+  },
+  "create": {
+    "id": "number",
+    "jsonrpc": "string",
+    "result": {
+      "record": {
+        "collection": "string",
+        "createdAt": "string",
+        "data": {
+          "title": "string"
+        },
+        "datasetId": "string",
+        "id": "string",
+        "revision": "number",
+        "updatedAt": "string",
+        "version": "number"
+      }
+    }
+  },
+  "datasets": {
+    "id": "number",
+    "jsonrpc": "string",
+    "result": {
+      "datasets": [
+        {
+          "bindings": {
+            "form": {
+              "collection": "string",
+              "name": "string"
+            }
+          },
+          "createdAt": "string",
+          "entityFingerprint": "string",
+          "entityModel": {
+            "$schema": "string",
+            "collections": [
+              {
+                "fields": [
+                  {
+                    "name": "string",
+                    "required": "boolean",
+                    "type": "string"
+                  }
+                ],
+                "name": "string"
+              }
+            ],
+            "name": "string",
+            "version": "number"
+          },
+          "id": "string",
+          "name": "string",
+          "revision": "number",
+          "updatedAt": "string"
+        }
+      ]
+    }
+  },
+  "error": {
+    "error": {
+      "code": "number",
+      "message": "string"
+    },
+    "id": "number",
+    "jsonrpc": "string"
+  },
+  "initialize": {
+    "id": "number",
+    "jsonrpc": "string",
+    "result": {
+      "capabilities": {
+        "tools": {}
+      },
+      "protocolVersion": "string",
+      "serverInfo": {
+        "name": "string",
+        "version": "string"
+      }
+    }
+  },
+  "list": {
+    "id": "number",
+    "jsonrpc": "string",
+    "result": {
+      "records": [
+        {
+          "collection": "string",
+          "createdAt": "string",
+          "data": {
+            "title": "string"
+          },
+          "datasetId": "string",
+          "id": "string",
+          "revision": "number",
+          "updatedAt": "string",
+          "version": "number"
+        }
+      ]
+    }
+  }
+}

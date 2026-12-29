@@ -1,0 +1,107 @@
+{
+  "id": 1,
+  "jsonrpc": "2.0",
+  "result": {
+    "tools": [
+      {
+        "description": "List datasets",
+        "inputSchema": {
+          "properties": {},
+          "type": "object"
+        },
+        "name": "datasets.list"
+      },
+      {
+        "description": "List records in a dataset collection (PII-safe)",
+        "inputSchema": {
+          "properties": {
+            "collection": {
+              "type": "string"
+            },
+            "datasetId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "datasetId",
+            "collection"
+          ],
+          "type": "object"
+        },
+        "name": "records.list"
+      },
+      {
+        "description": "Query a filtered page of records (PII-safe)",
+        "inputSchema": {
+          "properties": {
+            "collection": {
+              "type": "string"
+            },
+            "cursor": {
+              "type": "string"
+            },
+            "datasetId": {
+              "type": "string"
+            },
+            "filter": {
+              "type": "object"
+            },
+            "limit": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "datasetId",
+            "collection"
+          ],
+          "type": "object"
+        },
+        "name": "records.query"
+      },
+      {
+        "description": "Create a validated Entity v3 record",
+        "inputSchema": {
+          "properties": {
+            "collection": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            },
+            "datasetId": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "datasetId",
+            "collection",
+            "data"
+          ],
+          "type": "object"
+        },
+        "name": "records.create"
+      },
+      {
+        "description": "Ping",
+        "inputSchema": {
+          "properties": {
+            "datasetId": {
+              "type": "string"
+            },
+            "input": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "datasetId"
+          ],
+          "type": "object"
+        },
+        "name": "demo.ping"
+      }
+    ]
+  }
+}

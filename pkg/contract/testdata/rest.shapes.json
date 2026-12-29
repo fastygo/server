@@ -1,0 +1,178 @@
+{
+  "action": {
+    "pong": "string"
+  },
+  "capabilities": {
+    "basePath": "string",
+    "entity": "string",
+    "mcp": "string",
+    "modules": [
+      "string"
+    ],
+    "server": "string",
+    "version": "string"
+  },
+  "create": {
+    "collection": "string",
+    "createdAt": "string",
+    "data": {
+      "state": "string",
+      "title": "string"
+    },
+    "datasetId": "string",
+    "id": "string",
+    "revision": "number",
+    "updatedAt": "string",
+    "version": "number"
+  },
+  "datasets": {
+    "datasets": [
+      {
+        "bindings": {
+          "form": {
+            "collection": "string",
+            "name": "string"
+          }
+        },
+        "createdAt": "string",
+        "entityFingerprint": "string",
+        "entityModel": {
+          "$schema": "string",
+          "collections": [
+            {
+              "fields": [
+                {
+                  "name": "string",
+                  "required": "boolean",
+                  "type": "string"
+                }
+              ],
+              "name": "string"
+            }
+          ],
+          "name": "string",
+          "version": "number"
+        },
+        "id": "string",
+        "name": "string",
+        "revision": "number",
+        "updatedAt": "string"
+      }
+    ]
+  },
+  "delete": {
+    "collection": "string",
+    "deletedAt": "string",
+    "id": "string",
+    "revision": "number"
+  },
+  "error": {
+    "error": "string"
+  },
+  "get": {
+    "collection": "string",
+    "createdAt": "string",
+    "data": {
+      "state": "string",
+      "title": "string"
+    },
+    "datasetId": "string",
+    "id": "string",
+    "revision": "number",
+    "updatedAt": "string",
+    "version": "number"
+  },
+  "intake": {
+    "duplicate": "boolean",
+    "record": {
+      "collection": "string",
+      "createdAt": "string",
+      "data": {
+        "title": "string"
+      },
+      "datasetId": "string",
+      "id": "string",
+      "revision": "number",
+      "updatedAt": "string",
+      "version": "number"
+    }
+  },
+  "list": {
+    "records": [
+      {
+        "collection": "string",
+        "createdAt": "string",
+        "data": {
+          "state": "string",
+          "title": "string"
+        },
+        "datasetId": "string",
+        "id": "string",
+        "revision": "number",
+        "updatedAt": "string",
+        "version": "number"
+      }
+    ]
+  },
+  "page": {
+    "records": [
+      {
+        "collection": "string",
+        "createdAt": "string",
+        "data": {
+          "state": "string",
+          "title": "string"
+        },
+        "datasetId": "string",
+        "id": "string",
+        "revision": "number",
+        "updatedAt": "string",
+        "version": "number"
+      }
+    ]
+  },
+  "patch": {
+    "collection": "string",
+    "createdAt": "string",
+    "data": {
+      "state": "string",
+      "title": "string"
+    },
+    "datasetId": "string",
+    "id": "string",
+    "revision": "number",
+    "updatedAt": "string",
+    "version": "number"
+  },
+  "snapshot": {
+    "collections": {
+      "notes": [
+        {
+          "collection": "string",
+          "createdAt": "string",
+          "data": {
+            "title": "string"
+          },
+          "datasetId": "string",
+          "id": "string",
+          "revision": "number",
+          "updatedAt": "string",
+          "version": "number"
+        }
+      ]
+    },
+    "datasetId": "string",
+    "entityFingerprint": "string",
+    "exportedAt": "string",
+    "revision": "number",
+    "schemaVersion": "number",
+    "tombstones": [
+      {
+        "collection": "string",
+        "deletedAt": "string",
+        "id": "string",
+        "revision": "number"
+      }
+    ]
+  }
+}
