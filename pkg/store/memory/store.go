@@ -348,7 +348,9 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 	nextTbs := append([]domain.Tombstone(nil), s.tombstones[snap.DatasetID]...)
 	var conflicts []domain.SyncConflict
 	mode := domain.SyncModeOf(ctx)
-	for colName, rows := range snap.Collections {
+	cursor := domain.NewImportCursor(ctx, ds.Revision, snap)
+	for _, colName := range snap.CollectionNames() {
+		rows := snap.Collections[colName]
 		if _, ok := nextCols[colName]; !ok {
 			nextCols[colName] = make(map[string]domain.Record)
 		}
@@ -383,6 +385,7 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 			if deletedLater {
 				return fmt.Errorf("%w: snapshot record %s/%s was deleted later", domain.ErrVersionConflict, colName, r.ID)
 			}
+			r.Revision = cursor.Next(r.Revision)
 			nextCols[colName][r.ID] = storeRecord(r)
 		}
 	}
@@ -404,7 +407,7 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 		newer := false
 		for _, existing := range nextTbs {
 			if existing.Collection == tb.Collection && existing.ID == tb.ID {
-				if existing.NewerThan(tb) {
+				if existing.NewerThan(tb) || existing.SameDeletion(tb) {
 					newer = true
 					kept = append(kept, existing)
 				}
@@ -414,6 +417,7 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 		}
 		if !newer {
 			tb.Ancestry = tb.Ancestry.Clone()
+			tb.Revision = cursor.Next(tb.Revision)
 			kept = append(kept, tb)
 		}
 		nextTbs = kept
@@ -428,9 +432,7 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 	if err := s.checkAllUnique(snap.DatasetID, nextCols); err != nil {
 		return err
 	}
-	if snap.Revision > ds.Revision {
-		ds.Revision = snap.Revision
-	}
+	ds.Revision = cursor.Revision()
 	ds.UpdatedAt = time.Now().UTC()
 	s.datasets[snap.DatasetID] = ds
 	s.records[snap.DatasetID] = nextCols

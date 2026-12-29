@@ -33,6 +33,7 @@
 - Opt-in HTTP API and concurrent dataset load tests (`TestLoadHTTP`, `TestLoadConcurrentDatasets`) with results in `docs/performance.md`.
 - Startup check for missing module mounts (`mount.CheckMounts`, `CoreService.MissingMounts`) and opt-in enforcement with `CoreService.RequireMounts`.
 - Causal sync (`domain.MergeRecord`, ADR-0020): record ancestry detects divergent branches at any version, merges edits of different fields, and records same-field and deletion conflicts. `SyncMirror` keeps version-only ordering.
+- Local change cursor (ADR-0021): applied imports of records and tombstones get the next local revision, so delta exports relay them.
 
 ## Planned / Not Yet Implemented
 - Direct dependency on `go.laravel.com` runtime (standalone binary currently serves pure `net/http`; host apps mount via `pkg/mount`).

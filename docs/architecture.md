@@ -58,7 +58,7 @@ flowchart TD
 
 ## Sync
 
-Snapshots and deltas replicate one dataset between replicas. Snapshot records carry their ancestry. An identical replay is ignored, a descendant replaces the local record, and an ancestor is rejected as stale. Divergent edits of different fields are merged into a new version; other divergent edits and divergent deletions are rejected and stored as sync conflicts. Resolving a conflict makes the local record the successor of both sides. `CoreService.SetSyncMode(domain.SyncMirror)` switches to version-only ordering for single-writer mirrors. `CoreService.ApplySnapshot` validates every imported record against the active schema before committing. Re-creating a deleted ID continues its version sequence.
+Snapshots and deltas replicate one dataset between replicas. Snapshot records carry their ancestry. An identical replay is ignored, a descendant replaces the local record, and an ancestor is rejected as stale. Divergent edits of different fields are merged into a new version; other divergent edits and divergent deletions are rejected and stored as sync conflicts. Resolving a conflict makes the local record the successor of both sides. `CoreService.SetSyncMode(domain.SyncMirror)` switches to version-only ordering for single-writer mirrors. `CoreService.ApplySnapshot` validates every imported record against the active schema before committing. Re-creating a deleted ID continues its version sequence. Every applied import gets the next local revision, so a hub's delta exports relay imported changes; consumers keep one cursor per source store.
 
 ## Storage
 

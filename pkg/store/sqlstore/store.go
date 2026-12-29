@@ -618,7 +618,9 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 
 		var conflicts []domain.SyncConflict
 		mode := domain.SyncModeOf(ctx)
-		for col, list := range snap.Collections {
+		cursor := domain.NewImportCursor(ctx, currentRev, snap)
+		for _, col := range snap.CollectionNames() {
+			list := snap.Collections[col]
 			for _, rec := range list {
 				rec.Ancestry = rec.Ancestry.Normalize()
 				existing, err := s.GetRecord(txCtx, snap.DatasetID, col, rec.ID)
@@ -654,6 +656,7 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 				if err != nil {
 					return err
 				}
+				rec.Revision = cursor.Next(rec.Revision)
 				if _, err := ex.ExecContext(txCtx, s.q(s.dialect.UpsertRecordSQL()),
 					snap.DatasetID, col, rec.ID, rec.Version, rec.Revision, string(dataBytes), formatTime(rec.CreatedAt), formatTime(rec.UpdatedAt),
 				); err != nil {
@@ -696,9 +699,10 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 			if err != nil {
 				return err
 			}
-			if found && prev.NewerThan(tb) {
+			if found && (prev.NewerThan(tb) || prev.SameDeletion(tb)) {
 				continue
 			}
+			tb.Revision = cursor.Next(tb.Revision)
 			if _, err := ex.ExecContext(txCtx, s.q(
 				`DELETE FROM fastygo_records WHERE dataset_id = ? AND collection = ? AND id = ?`,
 			), snap.DatasetID, tb.Collection, tb.ID); err != nil {
@@ -716,10 +720,7 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 		if err := s.reindexSnapshot(txCtx, snap); err != nil {
 			return err
 		}
-		nextRev := currentRev
-		if snap.Revision > nextRev {
-			nextRev = snap.Revision
-		}
+		nextRev := cursor.Revision()
 		if _, err := ex.ExecContext(txCtx, s.q(
 			`UPDATE fastygo_datasets SET entity_fingerprint = ?, revision = ?, updated_at = ? WHERE id = ?`,
 		), snap.EntityFingerprint, nextRev, formatTime(time.Now().UTC()), snap.DatasetID); err != nil {

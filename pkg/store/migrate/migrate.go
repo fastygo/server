@@ -72,7 +72,7 @@ func CopyDataset(ctx context.Context, src, dst ports.Store, datasetID string) (R
 	if err != nil {
 		return Report{}, fmt.Errorf("export source snapshot %q: %w", datasetID, err)
 	}
-	if err := dst.ApplySnapshot(ctx, snap); err != nil {
+	if err := dst.ApplySnapshot(domain.WithPreservedRevisions(ctx), snap); err != nil {
 		return Report{}, fmt.Errorf("apply target snapshot %q: %w", datasetID, err)
 	}
 	var recCount int
