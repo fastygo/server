@@ -731,11 +731,15 @@ func (s *Store) Enqueue(ctx context.Context, job domain.Job) error {
 func (s *Store) Dequeue(ctx context.Context) (domain.Job, bool, error) {
 	var job domain.Job
 	var found bool
-	err := s.WithinTx(ctx, func(txCtx context.Context) error {
-		seq, j, err := scanJob(s.conn(txCtx).QueryRowContext(txCtx, jobSelect+" WHERE COALESCE(s.dead, 0) = 0 AND COALESCE(s.lease_token, '') = '' ORDER BY j.seq ASC LIMIT 1"))
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
+	err := s.queueTx(ctx, func(txCtx context.Context) error {
+		if err := s.adoptJobs(txCtx); err != nil {
+			return err
 		}
+		seq, ok, err := s.lockNextJob(txCtx, "s.dead = 0 AND s.lease_token = ''")
+		if err != nil || !ok {
+			return err
+		}
+		_, j, err := scanJob(s.conn(txCtx).QueryRowContext(txCtx, s.q(jobSelect+" WHERE j.seq = ?"), seq))
 		if err != nil {
 			return err
 		}

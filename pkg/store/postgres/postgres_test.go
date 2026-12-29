@@ -80,4 +80,5 @@ func TestLiveConcurrency(t *testing.T) {
 	}
 	defer b.Close()
 	storetest.RunConcurrencySuite(t, a, b)
+	storetest.RunNonBlockingSuite(t, a, b)
 }

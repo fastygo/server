@@ -96,33 +96,34 @@ func (s *Store) deleteJob(ctx context.Context, seq int64) error {
 func (s *Store) Claim(ctx context.Context, opts ports.ClaimOptions) (domain.Job, bool, error) {
 	var out domain.Job
 	found := false
-	err := s.WithinTx(ctx, func(ctx context.Context) error {
+	err := s.queueTx(ctx, func(ctx context.Context) error {
 		ex := s.conn(ctx)
-		// Adopt jobs written before lease state existed.
-		if _, err := ex.ExecContext(ctx, `INSERT INTO fastygo_job_state (seq, attempts, available_at, lease_token, dead, last_error, idem_hash, idem_key)
-			SELECT j.seq, 0, 0, '', 0, '', NULL, '' FROM fastygo_jobs j
-			WHERE NOT EXISTS (SELECT 1 FROM fastygo_job_state s WHERE s.seq = j.seq)`); err != nil {
+		if err := s.adoptJobs(ctx); err != nil {
 			return err
 		}
 		now := opts.Now.UnixNano()
 		if opts.MaxAttempts > 0 {
-			if _, err := ex.ExecContext(ctx, s.q(`UPDATE fastygo_job_state SET dead = 1, lease_token = '', last_error = 'lease expired'
-				WHERE dead = 0 AND available_at <= ? AND attempts >= ?`), now, opts.MaxAttempts); err != nil {
+			if err := s.expireJobs(ctx, now, opts.MaxAttempts); err != nil {
 				return err
 			}
 		}
-		query := jobSelect + " WHERE s.dead = 0 AND s.available_at <= ?"
+		where := "s.dead = 0 AND s.available_at <= ?"
 		args := []any{now}
+		if opts.MaxAttempts > 0 {
+			where += " AND s.attempts < ?"
+			args = append(args, opts.MaxAttempts)
+		}
 		if len(opts.Topics) > 0 {
-			query += " AND j.topic IN (?" + strings.Repeat(", ?", len(opts.Topics)-1) + ")"
+			where += " AND EXISTS (SELECT 1 FROM fastygo_jobs j WHERE j.seq = s.seq AND j.topic IN (?" + strings.Repeat(", ?", len(opts.Topics)-1) + "))"
 			for _, t := range opts.Topics {
 				args = append(args, t)
 			}
 		}
-		seq, job, err := scanJob(ex.QueryRowContext(ctx, s.q(query+" ORDER BY j.seq ASC LIMIT 1"), args...))
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
+		seq, ok, err := s.lockNextJob(ctx, where, args...)
+		if err != nil || !ok {
+			return err
 		}
+		_, job, err := scanJob(ex.QueryRowContext(ctx, s.q(jobSelect+" WHERE j.seq = ?"), seq))
 		if err != nil {
 			return err
 		}
@@ -146,7 +147,7 @@ func (s *Store) leased(ctx context.Context, job domain.Job) (int64, int, error) 
 	if job.LeaseToken == "" {
 		return 0, 0, fmt.Errorf("%w: job %q is not leased", domain.ErrVersionConflict, job.ID)
 	}
-	err := s.conn(ctx).QueryRowContext(ctx, s.q("SELECT seq, attempts FROM fastygo_job_state WHERE lease_token = ?"), job.LeaseToken).Scan(&seq, &attempts)
+	err := s.conn(ctx).QueryRowContext(ctx, s.q("SELECT seq, attempts FROM fastygo_job_state WHERE lease_token = ?"+s.forUpdate()), job.LeaseToken).Scan(&seq, &attempts)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, 0, fmt.Errorf("%w: lease for job %q was lost", domain.ErrVersionConflict, job.ID)
 	}
@@ -154,7 +155,7 @@ func (s *Store) leased(ctx context.Context, job domain.Job) (int64, int, error) 
 }
 
 func (s *Store) Ack(ctx context.Context, job domain.Job) error {
-	return s.WithinTx(ctx, func(ctx context.Context) error {
+	return s.queueTx(ctx, func(ctx context.Context) error {
 		seq, _, err := s.leased(ctx, job)
 		if err != nil {
 			return err
@@ -165,7 +166,7 @@ func (s *Store) Ack(ctx context.Context, job domain.Job) error {
 
 func (s *Store) Retry(ctx context.Context, job domain.Job, opts ports.RetryOptions) (bool, error) {
 	dead := false
-	err := s.WithinTx(ctx, func(ctx context.Context) error {
+	err := s.queueTx(ctx, func(ctx context.Context) error {
 		seq, attempts, err := s.leased(ctx, job)
 		if err != nil {
 			return err
@@ -203,11 +204,12 @@ func (s *Store) listJobs(ctx context.Context, query string) ([]domain.Job, error
 }
 
 func (s *Store) Requeue(ctx context.Context, datasetID, id string) error {
-	return s.WithinTx(ctx, func(ctx context.Context) error {
+	return s.queueTx(ctx, func(ctx context.Context) error {
 		ex := s.conn(ctx)
 		var seq int64
-		err := ex.QueryRowContext(ctx, s.q(`SELECT j.seq FROM fastygo_jobs j JOIN fastygo_job_state s ON s.seq = j.seq
-			WHERE j.dataset_id = ? AND j.id = ? AND s.dead = 1 ORDER BY j.seq LIMIT 1`), datasetID, id).Scan(&seq)
+		err := ex.QueryRowContext(ctx, s.q(`SELECT s.seq FROM fastygo_job_state s
+			WHERE s.dead = 1 AND EXISTS (SELECT 1 FROM fastygo_jobs j WHERE j.seq = s.seq AND j.dataset_id = ? AND j.id = ?)
+			ORDER BY s.seq LIMIT 1`+s.forUpdate()), datasetID, id).Scan(&seq)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("%w: dead job %q", domain.ErrNotFound, id)
 		}
