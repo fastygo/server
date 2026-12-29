@@ -40,4 +40,3 @@
 ## Planned / Not Yet Implemented
 - Direct dependency on `go.laravel.com` runtime (standalone binary currently serves pure `net/http`; host apps mount via `pkg/mount`).
 - Full conformance with the `smarty-cab/entity` reference: optional `$schema`, reference fingerprint, formats, defaults, and relation semantics.
-- Repository secret `FASTYGO_CI_TOKEN` for the cross-repo integration workflow, which fails until the secret is added.

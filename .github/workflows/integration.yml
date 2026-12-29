@@ -15,26 +15,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Check cross-repo token
-        env:
-          TOKEN: ${{ secrets.FASTYGO_CI_TOKEN }}
-        run: |
-          if [ -z "$TOKEN" ]; then
-            echo "::error title=Missing FASTYGO_CI_TOKEN::FASTYGO_CI_TOKEN is not set. Add an Actions secret with read access to fastygo/cms and fastygo/crm to run the cross-repo integration tests."
-            exit 1
-          fi
       - uses: actions/checkout@v4
         with:
           path: server
       - uses: actions/checkout@v4
         with:
           repository: fastygo/cms
-          token: ${{ secrets.FASTYGO_CI_TOKEN }}
           path: cms
       - uses: actions/checkout@v4
         with:
           repository: fastygo/crm
-          token: ${{ secrets.FASTYGO_CI_TOKEN }}
           path: crm
       - uses: actions/setup-go@v5
         with:
