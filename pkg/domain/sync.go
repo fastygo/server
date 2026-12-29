@@ -28,7 +28,7 @@ func (r Record) ContentHash() string {
 	return hex.EncodeToString(sum[:])
 }
 
-// SyncConflict records two independent edits of one record at the same version.
+// SyncConflict records two independent edits of one record.
 type SyncConflict struct {
 	DatasetID  string    `json:"datasetId"`
 	Collection string    `json:"collection"`
@@ -37,6 +37,8 @@ type SyncConflict struct {
 	Local      Record    `json:"local"`
 	Remote     Record    `json:"remote"`
 	DetectedAt time.Time `json:"detectedAt"`
+	// RemoteDeleted marks a conflict with a remote deletion of the record.
+	RemoteDeleted bool `json:"remoteDeleted,omitempty"`
 }
 
 // SyncConflictError rejects a snapshot import that diverged from local records.
@@ -63,7 +65,8 @@ const (
 	MergeConflict
 )
 
-// DecideMerge compares an incoming record with the stored record of the same ID.
+// DecideMerge orders an incoming record against the stored one by version only.
+// Stores use MergeRecord, which falls back to DecideMerge in SyncMirror mode.
 func DecideMerge(local, remote Record) (MergeDecision, error) {
 	switch {
 	case remote.Version < local.Version:

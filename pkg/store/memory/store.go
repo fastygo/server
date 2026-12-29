@@ -169,9 +169,11 @@ func (s *Store) CreateRecord(ctx context.Context, rec domain.Record) (domain.Rec
 	s.datasets[rec.DatasetID] = ds
 
 	rec.Version = 1
+	rec.Ancestry = nil
 	for _, tb := range s.tombstones[rec.DatasetID] {
 		if tb.Collection == rec.Collection && tb.ID == rec.ID {
 			rec.Version = tb.NextVersion()
+			rec.Ancestry = domain.RecreatedAncestry(tb, rec.Version)
 		}
 	}
 	rec.Revision = ds.Revision
@@ -180,7 +182,7 @@ func (s *Store) CreateRecord(ctx context.Context, rec domain.Record) (domain.Rec
 	if err := rec.Validate(); err != nil {
 		return domain.Record{}, err
 	}
-	s.records[rec.DatasetID][rec.Collection][rec.ID] = cloneRecord(rec)
+	s.records[rec.DatasetID][rec.Collection][rec.ID] = storeRecord(rec)
 	kept := make([]domain.Tombstone, 0, len(s.tombstones[rec.DatasetID]))
 	for _, tb := range s.tombstones[rec.DatasetID] {
 		if tb.Collection == rec.Collection && tb.ID == rec.ID {
@@ -226,7 +228,8 @@ func (s *Store) UpdateRecord(ctx context.Context, rec domain.Record, expectedVer
 	rec.Revision = ds.Revision
 	rec.CreatedAt = existing.CreatedAt
 	rec.UpdatedAt = now
-	colMap[rec.ID] = cloneRecord(rec)
+	rec.Ancestry = domain.NextAncestry(existing, rec)
+	colMap[rec.ID] = storeRecord(rec)
 	return cloneRecord(rec), nil
 }
 
@@ -258,7 +261,9 @@ func (s *Store) DeleteRecord(ctx context.Context, datasetID, collection, id stri
 		Revision:   ds.Revision,
 		Version:    existing.Version,
 	}
-	s.tombstones[datasetID] = append(s.tombstones[datasetID], tb)
+	stored := tb
+	stored.Ancestry = domain.DeletedAncestry(existing)
+	s.tombstones[datasetID] = append(s.tombstones[datasetID], stored)
 	return tb, nil
 }
 
@@ -292,7 +297,7 @@ func (s *Store) ExportSnapshot(ctx context.Context, datasetID string, sinceRevis
 	for colName, colMap := range s.records[datasetID] {
 		for _, r := range colMap {
 			if r.Revision > sinceRevision {
-				cols[colName] = append(cols[colName], cloneRecord(r))
+				cols[colName] = append(cols[colName], storeRecord(r))
 			}
 		}
 		sort.Slice(cols[colName], func(i, j int) bool { return cols[colName][i].ID < cols[colName][j].ID })
@@ -300,6 +305,7 @@ func (s *Store) ExportSnapshot(ctx context.Context, datasetID string, sinceRevis
 	var tbs []domain.Tombstone
 	for _, tb := range s.tombstones[datasetID] {
 		if tb.Revision > sinceRevision {
+			tb.Ancestry = tb.Ancestry.Clone()
 			tbs = append(tbs, tb)
 		}
 	}
@@ -335,28 +341,31 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 	for colName, colMap := range s.records[snap.DatasetID] {
 		cp := make(map[string]domain.Record, len(colMap))
 		for id, r := range colMap {
-			cp[id] = cloneRecord(r)
+			cp[id] = storeRecord(r)
 		}
 		nextCols[colName] = cp
 	}
 	nextTbs := append([]domain.Tombstone(nil), s.tombstones[snap.DatasetID]...)
 	var conflicts []domain.SyncConflict
+	mode := domain.SyncModeOf(ctx)
 	for colName, rows := range snap.Collections {
 		if _, ok := nextCols[colName]; !ok {
 			nextCols[colName] = make(map[string]domain.Record)
 		}
 		for _, r := range rows {
+			r.Ancestry = r.Ancestry.Normalize()
 			if existing, exists := nextCols[colName][r.ID]; exists {
-				decision, err := domain.DecideMerge(existing, r)
+				merged, decision, err := domain.MergeRecord(existing, r, mode)
 				if err != nil {
 					return err
 				}
 				if decision == domain.MergeConflict {
-					conflicts = append(conflicts, domain.NewSyncConflict(cloneRecord(existing), cloneRecord(r)))
+					conflicts = append(conflicts, domain.NewSyncConflict(storeRecord(existing), storeRecord(r)))
 				}
 				if decision != domain.MergeApply {
 					continue
 				}
+				r = merged
 			}
 			deletedLater := false
 			kept := nextTbs[:0:0]
@@ -374,20 +383,20 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 			if deletedLater {
 				return fmt.Errorf("%w: snapshot record %s/%s was deleted later", domain.ErrVersionConflict, colName, r.ID)
 			}
-			nextCols[colName][r.ID] = cloneRecord(r)
+			nextCols[colName][r.ID] = storeRecord(r)
 		}
-	}
-	if len(conflicts) > 0 {
-		// Conflicts outlive the rejected import when this call owns the transaction.
-		if !s.inTx(ctx) {
-			s.recordConflicts(conflicts)
-		}
-		return &domain.SyncConflictError{Conflicts: conflicts}
 	}
 	for _, tb := range snap.Tombstones {
+		tb.Ancestry = tb.Ancestry.Normalize()
 		if colMap, ok := nextCols[tb.Collection]; ok {
-			if existing, exists := colMap[tb.ID]; exists && !tb.Supersedes(existing) {
-				continue
+			if existing, exists := colMap[tb.ID]; exists {
+				decision := domain.DecideDelete(existing, tb, mode)
+				if decision == domain.MergeConflict {
+					conflicts = append(conflicts, domain.NewDeleteConflict(storeRecord(existing), tb))
+				}
+				if decision != domain.MergeApply {
+					continue
+				}
 			}
 			delete(colMap, tb.ID)
 		}
@@ -404,9 +413,17 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 			kept = append(kept, existing)
 		}
 		if !newer {
+			tb.Ancestry = tb.Ancestry.Clone()
 			kept = append(kept, tb)
 		}
 		nextTbs = kept
+	}
+	if len(conflicts) > 0 {
+		// Conflicts outlive the rejected import when this call owns the transaction.
+		if !s.inTx(ctx) {
+			s.recordConflicts(conflicts)
+		}
+		return &domain.SyncConflictError{Conflicts: conflicts}
 	}
 	if err := s.checkAllUnique(snap.DatasetID, nextCols); err != nil {
 		return err
@@ -486,14 +503,23 @@ func (s *Store) Dequeue(ctx context.Context) (domain.Job, bool, error) {
 	return domain.Job{}, false, nil
 }
 
+// cloneRecord copies r without its sync ancestry.
 func cloneRecord(r domain.Record) domain.Record {
 	cp := r
+	cp.Ancestry = nil
 	if r.Data != nil {
 		cp.Data = make(map[string]any, len(r.Data))
 		for k, v := range r.Data {
 			cp.Data[k] = v
 		}
 	}
+	return cp
+}
+
+// storeRecord copies r including its sync ancestry.
+func storeRecord(r domain.Record) domain.Record {
+	cp := cloneRecord(r)
+	cp.Ancestry = r.Ancestry.Clone()
 	return cp
 }
 

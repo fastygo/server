@@ -44,6 +44,8 @@ type Record struct {
 	Data       map[string]any `json:"data"`
 	CreatedAt  time.Time      `json:"createdAt"`
 	UpdatedAt  time.Time      `json:"updatedAt"`
+	// Ancestry is carried by snapshots so imports can tell descendants from divergent edits.
+	Ancestry *Ancestry `json:"ancestry,omitempty"`
 }
 
 func (r Record) Validate() error {
@@ -70,6 +72,8 @@ type Tombstone struct {
 	Revision   int64     `json:"revision"`
 	// Version is the version of the deleted record; zero for legacy tombstones.
 	Version int64 `json:"version,omitempty"`
+	// Ancestry holds the deleted record's history including the deleted state itself.
+	Ancestry *Ancestry `json:"ancestry,omitempty"`
 }
 
 // Supersedes reports whether the tombstone outranks record r of the same ID.

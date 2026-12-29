@@ -38,9 +38,11 @@ func (s *Store) putTombstone(ctx context.Context, datasetID string, tb domain.To
 		datasetID, tb.Collection, tb.ID, tb.Revision, formatTime(tb.DeletedAt)); err != nil {
 		return err
 	}
-	_, err := ex.ExecContext(ctx, s.q(`UPDATE fastygo_tombstones SET version = ? WHERE dataset_id = ? AND collection = ? AND id = ?`),
-		tb.Version, datasetID, tb.Collection, tb.ID)
-	return err
+	if _, err := ex.ExecContext(ctx, s.q(`UPDATE fastygo_tombstones SET version = ? WHERE dataset_id = ? AND collection = ? AND id = ?`),
+		tb.Version, datasetID, tb.Collection, tb.ID); err != nil {
+		return err
+	}
+	return s.putAncestry(ctx, datasetID, tb.Collection, tb.ID, tb.Revision, tb.Ancestry)
 }
 
 func (s *Store) getTombstone(ctx context.Context, datasetID, collection, id string) (domain.Tombstone, bool, error) {

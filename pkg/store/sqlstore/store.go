@@ -282,7 +282,7 @@ func (s *Store) saveDataset(ctx context.Context, ds domain.Dataset) error {
 func (s *Store) DeleteDataset(ctx context.Context, id string) error {
 	return s.datasetTx(ctx, func(txCtx context.Context) error {
 		ex := s.conn(txCtx)
-		for _, table := range []string{"fastygo_records", "fastygo_tombstones", "fastygo_idempotency", "fastygo_index_defs", "fastygo_index_entries", "fastygo_sync_conflicts"} {
+		for _, table := range []string{"fastygo_records", "fastygo_tombstones", "fastygo_idempotency", "fastygo_index_defs", "fastygo_index_entries", "fastygo_sync_conflicts", "fastygo_record_ancestry"} {
 			if _, err := ex.ExecContext(txCtx, s.q("DELETE FROM "+table+" WHERE dataset_id = ?"), id); err != nil {
 				return err
 			}
@@ -357,6 +357,7 @@ func (s *Store) CreateRecord(ctx context.Context, rec domain.Record) (domain.Rec
 		if err != nil {
 			return err
 		}
+		rec.Ancestry = nil
 		if deleted {
 			rec.Version = tb.NextVersion()
 		}
@@ -385,6 +386,12 @@ func (s *Store) CreateRecord(ctx context.Context, rec domain.Record) (domain.Rec
 			), rec.DatasetID, rec.Collection, rec.ID); err != nil {
 				return err
 			}
+			if tb.Ancestry, err = s.getAncestry(txCtx, rec.DatasetID, rec.Collection, rec.ID); err != nil {
+				return err
+			}
+			if err := s.putAncestry(txCtx, rec.DatasetID, rec.Collection, rec.ID, rev, domain.RecreatedAncestry(tb, rec.Version)); err != nil {
+				return err
+			}
 		}
 		created = rec
 		return s.reindex(txCtx, rec)
@@ -399,17 +406,11 @@ func (s *Store) UpdateRecord(ctx context.Context, rec domain.Record, expectedVer
 	var updated domain.Record
 	err := s.datasetTx(ctx, func(txCtx context.Context) error {
 		ex := s.conn(txCtx)
-		var currentVersion int64
-		var createdStr string
-		err := ex.QueryRowContext(txCtx, s.q(
-			`SELECT version, created_at FROM fastygo_records WHERE dataset_id = ? AND collection = ? AND id = ?`,
-		), rec.DatasetID, rec.Collection, rec.ID).Scan(&currentVersion, &createdStr)
-		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("%w: record %q", domain.ErrNotFound, rec.ID)
-		}
+		prev, err := s.GetRecord(txCtx, rec.DatasetID, rec.Collection, rec.ID)
 		if err != nil {
 			return err
 		}
+		currentVersion := prev.Version
 		if currentVersion != expectedVersion {
 			return fmt.Errorf("%w: expected version %d, got %d", domain.ErrVersionConflict, expectedVersion, currentVersion)
 		}
@@ -421,8 +422,13 @@ func (s *Store) UpdateRecord(ctx context.Context, rec domain.Record, expectedVer
 		now := time.Now().UTC()
 		rec.Version = currentVersion + 1
 		rec.Revision = rev
-		rec.CreatedAt = parseTime(createdStr)
+		rec.CreatedAt = prev.CreatedAt
 		rec.UpdatedAt = now
+		if prev, err = s.withAncestry(txCtx, prev); err != nil {
+			return err
+		}
+		ancestry := domain.NextAncestry(prev, rec)
+		rec.Ancestry = nil
 		dataBytes, err := json.Marshal(rec.Data)
 		if err != nil {
 			return err
@@ -440,6 +446,9 @@ func (s *Store) UpdateRecord(ctx context.Context, rec domain.Record, expectedVer
 		if n == 0 {
 			return fmt.Errorf("%w: concurrent update", domain.ErrVersionConflict)
 		}
+		if err := s.putAncestry(txCtx, rec.DatasetID, rec.Collection, rec.ID, rev, ancestry); err != nil {
+			return err
+		}
 		updated = rec
 		return s.reindex(txCtx, rec)
 	}, rec.DatasetID)
@@ -450,16 +459,14 @@ func (s *Store) DeleteRecord(ctx context.Context, datasetID, collection, id stri
 	var tb domain.Tombstone
 	err := s.datasetTx(ctx, func(txCtx context.Context) error {
 		ex := s.conn(txCtx)
-		var version int64
-		err := ex.QueryRowContext(txCtx, s.q(
-			`SELECT version FROM fastygo_records WHERE dataset_id = ? AND collection = ? AND id = ?`,
-		), datasetID, collection, id).Scan(&version)
-		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("%w: record %q", domain.ErrNotFound, id)
-		}
+		prev, err := s.GetRecord(txCtx, datasetID, collection, id)
 		if err != nil {
 			return err
 		}
+		if prev, err = s.withAncestry(txCtx, prev); err != nil {
+			return err
+		}
+		version := prev.Version
 		if _, err := ex.ExecContext(txCtx, s.q(
 			`DELETE FROM fastygo_records WHERE dataset_id = ? AND collection = ? AND id = ?`,
 		), datasetID, collection, id); err != nil {
@@ -477,7 +484,9 @@ func (s *Store) DeleteRecord(ctx context.Context, datasetID, collection, id stri
 			Revision:   rev,
 			Version:    version,
 		}
-		if err := s.putTombstone(txCtx, datasetID, tb); err != nil {
+		stored := tb
+		stored.Ancestry = domain.DeletedAncestry(prev)
+		if err := s.putTombstone(txCtx, datasetID, stored); err != nil {
 			return err
 		}
 		return s.dropEntries(txCtx, datasetID, collection, id)
@@ -575,7 +584,15 @@ func (s *Store) exportSnapshot(ctx context.Context, datasetID string, sinceRevis
 		tb.DeletedAt = parseTime(deletedStr)
 		snap.Tombstones = append(snap.Tombstones, tb)
 	}
-	return snap, tRows.Err()
+	if err := tRows.Err(); err != nil {
+		return domain.Snapshot{}, err
+	}
+	tRows.Close()
+	rows.Close()
+	if err := s.attachAncestry(ctx, &snap, sinceRevision); err != nil {
+		return domain.Snapshot{}, err
+	}
+	return snap, nil
 }
 
 func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
@@ -600,14 +617,19 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 		}
 
 		var conflicts []domain.SyncConflict
+		mode := domain.SyncModeOf(ctx)
 		for col, list := range snap.Collections {
 			for _, rec := range list {
+				rec.Ancestry = rec.Ancestry.Normalize()
 				existing, err := s.GetRecord(txCtx, snap.DatasetID, col, rec.ID)
 				if err != nil && !errors.Is(err, domain.ErrNotFound) {
 					return err
 				}
 				if err == nil {
-					decision, err := domain.DecideMerge(existing, rec)
+					if existing, err = s.withAncestry(txCtx, existing); err != nil {
+						return err
+					}
+					merged, decision, err := domain.MergeRecord(existing, rec, mode)
 					if err != nil {
 						return err
 					}
@@ -617,6 +639,7 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 					if decision != domain.MergeApply {
 						continue
 					}
+					rec = merged
 				}
 
 				tb, deleted, err := s.getTombstone(txCtx, snap.DatasetID, col, rec.ID)
@@ -636,6 +659,9 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 				); err != nil {
 					return err
 				}
+				if err := s.putAncestry(txCtx, snap.DatasetID, col, rec.ID, rec.Revision, rec.Ancestry); err != nil {
+					return err
+				}
 				// Drop the older tombstone superseded by this record.
 				if deleted {
 					if _, err := ex.ExecContext(txCtx, s.q(
@@ -647,21 +673,24 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 			}
 		}
 
-		if len(conflicts) > 0 {
-			return &domain.SyncConflictError{Conflicts: conflicts}
-		}
-
 		for _, tb := range snap.Tombstones {
-			var existing domain.Record
-			err := ex.QueryRowContext(txCtx, s.q(
-				`SELECT version, revision FROM fastygo_records WHERE dataset_id = ? AND collection = ? AND id = ?`,
-			), snap.DatasetID, tb.Collection, tb.ID).Scan(&existing.Version, &existing.Revision)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			tb.Ancestry = tb.Ancestry.Normalize()
+			existing, err := s.GetRecord(txCtx, snap.DatasetID, tb.Collection, tb.ID)
+			if err != nil && !errors.Is(err, domain.ErrNotFound) {
 				return err
 			}
-			// Never let an older tombstone delete a newer re-created record.
-			if err == nil && !tb.Supersedes(existing) {
-				continue
+			if err == nil {
+				if existing, err = s.withAncestry(txCtx, existing); err != nil {
+					return err
+				}
+				// Never let an older or divergent tombstone delete a local record.
+				decision := domain.DecideDelete(existing, tb, mode)
+				if decision == domain.MergeConflict {
+					conflicts = append(conflicts, domain.NewDeleteConflict(existing, tb))
+				}
+				if decision != domain.MergeApply {
+					continue
+				}
 			}
 			prev, found, err := s.getTombstone(txCtx, snap.DatasetID, tb.Collection, tb.ID)
 			if err != nil {
@@ -678,6 +707,10 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 			if err := s.putTombstone(txCtx, snap.DatasetID, tb); err != nil {
 				return err
 			}
+		}
+
+		if len(conflicts) > 0 {
+			return &domain.SyncConflictError{Conflicts: conflicts}
 		}
 
 		if err := s.reindexSnapshot(txCtx, snap); err != nil {

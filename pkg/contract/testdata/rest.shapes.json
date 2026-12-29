@@ -169,6 +169,14 @@
     "schemaVersion": "number",
     "tombstones": [
       {
+        "ancestry": {
+          "history": [
+            {
+              "hash": "string",
+              "version": "number"
+            }
+          ]
+        },
         "collection": "string",
         "deletedAt": "string",
         "id": "string",

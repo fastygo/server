@@ -32,6 +32,7 @@ type CoreService struct {
 	mounts  map[string]map[string]ports.ModuleBinding // dataset -> module -> binding
 
 	requireMounts bool
+	syncMode      domain.SyncMode
 }
 
 type registeredAction struct {
@@ -572,6 +573,12 @@ func (s *CoreService) ApplySnapshot(ctx context.Context, p domain.Principal, sna
 	}
 	if err := snap.Validate(); err != nil {
 		return err
+	}
+	s.mu.RLock()
+	mode := s.syncMode
+	s.mu.RUnlock()
+	if mode != "" {
+		ctx = domain.WithSyncMode(ctx, mode)
 	}
 	err := s.WithinTx(scoped(ctx, snap.DatasetID), func(ctx context.Context) error {
 		if err := s.validateSnapshotRecords(ctx, snap); err != nil {

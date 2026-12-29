@@ -92,6 +92,7 @@ func runSyncSuite(t *testing.T, newStore Factory) {
 		}
 		remote := syncRec("n2", "reborn")
 		remote.Version, remote.Revision = old.Version+1, old.Revision+2
+		remote.Ancestry = domain.RecreatedAncestry(domain.Tombstone{Ancestry: domain.DeletedAncestry(old)}, remote.Version)
 		delta := mustExport(t, st, 0)
 		delta.Tombstones = nil
 		delta.Collections = map[string][]domain.Record{"notes": {remote}}

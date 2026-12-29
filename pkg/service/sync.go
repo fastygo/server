@@ -75,7 +75,20 @@ func (s *CoreService) SyncConflicts(ctx context.Context, p domain.Principal, dat
 	return cs.ListSyncConflicts(ctx, datasetID)
 }
 
+// SetSyncMode selects how ApplySnapshot combines records that already exist locally.
+// The default domain.SyncCausal uses record ancestry; domain.SyncMirror orders by version only.
+func (s *CoreService) SetSyncMode(mode domain.SyncMode) error {
+	if mode != domain.SyncCausal && mode != domain.SyncMirror {
+		return fmt.Errorf("%w: unknown sync mode %q", domain.ErrValidation, mode)
+	}
+	s.mu.Lock()
+	s.syncMode = mode
+	s.mu.Unlock()
+	return nil
+}
+
 // ResolveSyncConflict drops a conflict entry after the host has written the resolved record.
+// The current local record becomes a new version that descends from both sides.
 func (s *CoreService) ResolveSyncConflict(ctx context.Context, p domain.Principal, datasetID, collection, id string) error {
 	cs, err := s.conflictStore(ctx, p, datasetID, domain.CapSnapshotWrite)
 	if err != nil {

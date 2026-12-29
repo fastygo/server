@@ -2,7 +2,9 @@ package sqlstore
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/fastygo/server/pkg/domain"
@@ -57,13 +59,44 @@ func (s *Store) ListSyncConflicts(ctx context.Context, datasetID string) ([]doma
 
 func (s *Store) ResolveSyncConflict(ctx context.Context, datasetID, collection, id string) error {
 	return s.datasetTx(ctx, func(ctx context.Context) error {
-		res, err := s.conn(ctx).ExecContext(ctx, s.q(`DELETE FROM fastygo_sync_conflicts WHERE dataset_id = ? AND collection = ? AND id = ?`), datasetID, collection, id)
+		ex := s.conn(ctx)
+		var raw string
+		err := ex.QueryRowContext(ctx, s.q(`SELECT conflict_json FROM fastygo_sync_conflicts WHERE dataset_id = ? AND collection = ? AND id = ?`), datasetID, collection, id).Scan(&raw)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: sync conflict %s/%s", domain.ErrNotFound, collection, id)
+		}
 		if err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return fmt.Errorf("%w: sync conflict %s/%s", domain.ErrNotFound, collection, id)
+		var c domain.SyncConflict
+		if err := json.Unmarshal([]byte(raw), &c); err != nil {
+			return err
 		}
-		return nil
+		if _, err := ex.ExecContext(ctx, s.q(`DELETE FROM fastygo_sync_conflicts WHERE dataset_id = ? AND collection = ? AND id = ?`), datasetID, collection, id); err != nil {
+			return err
+		}
+		local, err := s.GetRecord(ctx, datasetID, collection, id)
+		if errors.Is(err, domain.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if local, err = s.withAncestry(ctx, local); err != nil {
+			return err
+		}
+		next, changed := domain.ResolveRecord(local, c)
+		if !changed {
+			return nil
+		}
+		rev, err := bumpDatasetRevisionExec(ctx, ex, s.dialect, datasetID)
+		if err != nil {
+			return err
+		}
+		if _, err := ex.ExecContext(ctx, s.q(`UPDATE fastygo_records SET version = ?, revision = ?, updated_at = ? WHERE dataset_id = ? AND collection = ? AND id = ?`),
+			next.Version, rev, formatTime(next.UpdatedAt), datasetID, collection, id); err != nil {
+			return err
+		}
+		return s.putAncestry(ctx, datasetID, collection, id, rev, next.Ancestry)
 	}, datasetID)
 }

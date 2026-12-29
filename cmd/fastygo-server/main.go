@@ -38,6 +38,7 @@ func main() {
 	credsFile := flag.String("credentials", os.Getenv("FASTYGO_SERVER_CREDENTIALS"), "JSON file with bearer credentials and dataset grants")
 	webhook := flag.String("webhook", os.Getenv("FASTYGO_SERVER_WEBHOOK_URL"), "URL that receives queued jobs")
 	topics := flag.String("webhook-topics", os.Getenv("FASTYGO_SERVER_WEBHOOK_TOPICS"), "Comma-separated job topics delivered to the webhook")
+	syncMode := flag.String("sync-mode", string(domain.SyncCausal), "Snapshot import mode: causal or mirror")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -50,6 +51,9 @@ func main() {
 	defer st.Close()
 
 	svc := service.NewCoreService(st, st, st, st, st)
+	if err := svc.SetSyncMode(domain.SyncMode(*syncMode)); err != nil {
+		log.Fatalf("sync mode: %v", err)
+	}
 	cfg, err := authConfig(*basePath, *offline, os.Getenv("FASTYGO_SERVER_BEARER_TOKEN"), os.Getenv("FASTYGO_SERVER_BEARER_GRANTS"), *credsFile)
 	if err != nil {
 		log.Fatalf("auth config: %v", err)

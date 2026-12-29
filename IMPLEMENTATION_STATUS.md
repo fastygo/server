@@ -4,7 +4,7 @@
 - Core domain model (`Dataset`, `Record`, `Tombstone`, `Snapshot`, `MutationBinding`, `IntakeEnvelope`, `Job`, `Principal`).
 - Entity v3 schema gate with strict field type validation (`string`, `text`, `email`, `url`, `ulid`, `date`, `datetime`, `timestamp`, `relation`, `integer`, `number`, `boolean`, `enum`, `json`) and PII field stripping.
 - `ports.Transactor` (`WithinTx`) on both `memory.Store` and `sqlstore.Store` (covering records, datasets, tombstones, idempotency keys, and `JobQueue` transactional outbox).
-- Version-checked `ApplySnapshot` (rejects stale record versions in both memory and SQLite/SQL stores) and revision-aware tombstone handling (re-creating a deleted ID survives snapshot restore).
+- Ancestry-checked `ApplySnapshot` (rejects stale records in both memory and SQLite/SQL stores) and revision-aware tombstone handling (re-creating a deleted ID survives snapshot restore).
 - Deep `migrate.Verify` checking dataset metadata, record payloads (`Data`), tombstones, idempotency keys, and media blobs.
 - Persisted `MutationBinding`s on `Dataset` and fingerprint-keyed schema cache in `CoreService` (multi-instance safe).
 - Fail-closed online auth on REST (`pkg/httpapi`) and MCP (`pkg/mcp`) when `OfflineMode: false` and `BearerToken == ""`.
@@ -32,6 +32,7 @@
 - Consistent snapshot export through a read-only `REPEATABLE READ` transaction that does not block writers.
 - Opt-in HTTP API and concurrent dataset load tests (`TestLoadHTTP`, `TestLoadConcurrentDatasets`) with results in `docs/performance.md`.
 - Startup check for missing module mounts (`mount.CheckMounts`, `CoreService.MissingMounts`) and opt-in enforcement with `CoreService.RequireMounts`.
+- Causal sync (`domain.MergeRecord`, ADR-0020): record ancestry detects divergent branches at any version, merges edits of different fields, and records same-field and deletion conflicts. `SyncMirror` keeps version-only ordering.
 
 ## Planned / Not Yet Implemented
 - Direct dependency on `go.laravel.com` runtime (standalone binary currently serves pure `net/http`; host apps mount via `pkg/mount`).

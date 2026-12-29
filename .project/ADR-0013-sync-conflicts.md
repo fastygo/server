@@ -1,6 +1,6 @@
 # ADR-0013: Sync Conflict Detection
 
-- **Status:** Accepted
+- **Status:** Amended by [ADR-0020](./ADR-0020-causal-sync.md)
 - **Date:** 2026-12-29
 - **Repository:** `fastygo/server`
 

@@ -68,3 +68,31 @@ func TestApplySnapshotValidatesRecordsAgainstSchema(t *testing.T) {
 		}
 	})
 }
+
+func TestSyncModeSelection(t *testing.T) {
+	ctx := context.Background()
+	p := domain.OfflinePrincipal{}
+	eachStore(t, func(t *testing.T, st ports.Store, svc *service.CoreService) {
+		ds, err := svc.CreateDataset(ctx, p, domain.Dataset{ID: "app", Name: "App", EntityModel: json.RawMessage(auditSchema)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.CreateRecord(ctx, p, "app", "leads", "r1", map[string]any{"title": "one"}); err != nil {
+			t.Fatal(err)
+		}
+		snap := domain.Snapshot{SchemaVersion: domain.SnapshotSchemaVersion, DatasetID: "app", EntityFingerprint: ds.EntityFingerprint, Revision: 9,
+			Collections: map[string][]domain.Record{"leads": {{ID: "r1", DatasetID: "app", Collection: "leads", Version: 2, Revision: 9, Data: map[string]any{"title": "two"}}}}}
+		if err := svc.SetSyncMode("other"); !errors.Is(err, domain.ErrValidation) {
+			t.Fatalf("unknown mode: %v", err)
+		}
+		if err := svc.ApplySnapshot(ctx, p, snap); !errors.Is(err, domain.ErrVersionConflict) {
+			t.Fatalf("causal mode accepted unknown ancestry: %v", err)
+		}
+		if err := svc.SetSyncMode(domain.SyncMirror); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.ApplySnapshot(ctx, p, snap); err != nil {
+			t.Fatalf("mirror mode: %v", err)
+		}
+	})
+}

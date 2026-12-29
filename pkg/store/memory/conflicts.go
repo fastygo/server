@@ -10,7 +10,7 @@ import (
 )
 
 func cloneConflict(c domain.SyncConflict) domain.SyncConflict {
-	c.Local, c.Remote = cloneRecord(c.Local), cloneRecord(c.Remote)
+	c.Local, c.Remote = storeRecord(c.Local), storeRecord(c.Remote)
 	return c
 }
 
@@ -56,10 +56,21 @@ func (s *Store) ResolveSyncConflict(ctx context.Context, datasetID, collection, 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	key := collection + "/" + id
-	if _, ok := s.conflicts[datasetID][key]; !ok {
+	c, ok := s.conflicts[datasetID][key]
+	if !ok {
 		return fmt.Errorf("%w: sync conflict %s/%s", domain.ErrNotFound, collection, id)
 	}
 	delete(s.conflicts[datasetID], key)
+	if local, ok := s.records[datasetID][collection][id]; ok {
+		if next, changed := domain.ResolveRecord(local, c); changed {
+			ds := s.datasets[datasetID]
+			ds.Revision++
+			ds.UpdatedAt = next.UpdatedAt
+			s.datasets[datasetID] = ds
+			next.Revision = ds.Revision
+			s.records[datasetID][collection][id] = storeRecord(next)
+		}
+	}
 	return nil
 }
 
