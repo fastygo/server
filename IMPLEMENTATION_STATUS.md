@@ -24,6 +24,7 @@
 - Snapshot imports through `CoreService` validate every record against the active Entity v3 schema inside the import transaction.
 - Monotonic record versions across delete and re-create (`Tombstone.Version`), so re-created IDs propagate through delta sync.
 - `migrate.Verify` compares queued job IDs, topics, payloads, and states instead of only the queue length.
+- `migrate.Verify` compares mutation bindings and tombstone versions.
 
 ## Planned / Not Yet Implemented
 - Direct dependency on `go.laravel.com` runtime (standalone binary currently serves pure `net/http`; host apps mount via `pkg/mount`).

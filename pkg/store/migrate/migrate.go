@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/fastygo/server/pkg/domain"
@@ -199,6 +200,10 @@ func Verify(ctx context.Context, src, dst ports.Store, opts Options) (VerifyRepo
 			return rep, fmt.Errorf("%w: dataset %q fingerprint mismatch (%s vs %s)", domain.ErrFingerprintMismatch, ds.ID, ds.EntityFingerprint, other.EntityFingerprint)
 		}
 
+		if err := verifyBindings(ds, other); err != nil {
+			return rep, err
+		}
+
 		sSnap, err := src.ExportSnapshot(ctx, ds.ID, 0)
 		if err != nil {
 			return rep, err
@@ -232,7 +237,7 @@ func Verify(ctx context.Context, src, dst ports.Store, opts Options) (VerifyRepo
 		}
 		for i := range sSnap.Tombstones {
 			st, dt := sSnap.Tombstones[i], dSnap.Tombstones[i]
-			if st.Collection != dt.Collection || st.ID != dt.ID || st.Revision != dt.Revision {
+			if st.Collection != dt.Collection || st.ID != dt.ID || st.Revision != dt.Revision || st.Version != dt.Version {
 				return rep, fmt.Errorf("%w: dataset %q tombstone mismatch at %s/%s", domain.ErrValidation, ds.ID, st.Collection, st.ID)
 			}
 		}
@@ -298,6 +303,19 @@ func Verify(ctx context.Context, src, dst ports.Store, opts Options) (VerifyRepo
 	}
 
 	return rep, nil
+}
+
+func verifyBindings(src, dst domain.Dataset) error {
+	if len(src.Bindings) != len(dst.Bindings) {
+		return fmt.Errorf("%w: dataset %q binding count mismatch (%d vs %d)", domain.ErrValidation, src.ID, len(src.Bindings), len(dst.Bindings))
+	}
+	for name, b := range src.Bindings {
+		o, ok := dst.Bindings[name]
+		if !ok || b.Name != o.Name || b.Collection != o.Collection || b.HoneypotField != o.HoneypotField || !slices.Equal(b.AllowedFields, o.AllowedFields) {
+			return fmt.Errorf("%w: dataset %q binding %q mismatch", domain.ErrValidation, src.ID, name)
+		}
+	}
+	return nil
 }
 
 func verifyJobs(ctx context.Context, src, dst ports.Store) error {
