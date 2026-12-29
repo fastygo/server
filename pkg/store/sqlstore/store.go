@@ -57,8 +57,10 @@ func (s *Store) DB() *sql.DB { return s.db }
 func (s *Store) Close() error { return s.db.Close() }
 
 // WithinTx executes fn inside a single SQL transaction, reusing an active transaction in ctx when nested.
+// Writers are serialized across processes before any state is read. Declare the touched datasets
+// with ports.WithDatasets to lock only those datasets.
 func (s *Store) WithinTx(ctx context.Context, fn func(txCtx context.Context) error) error {
-	if existing, ok := ctx.Value(txKey{}).(*sql.Tx); ok && existing != nil {
+	if inTx(ctx) {
 		return fn(ctx)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -66,21 +68,15 @@ func (s *Store) WithinTx(ctx context.Context, fn func(txCtx context.Context) err
 		return err
 	}
 	defer tx.Rollback()
-	// Serialize writers across processes before reading state used by business actions.
-	lock := ""
-	switch s.dialect.Name() {
-	case "sqlite":
-		lock = "UPDATE fastygo_transaction_lock SET id = id WHERE id = 1"
-		if _, err = tx.ExecContext(ctx, lock); err != nil {
-			return err
-		}
-	case "postgres", "mariadb":
-		var id int
-		if err = tx.QueryRowContext(ctx, "SELECT id FROM fastygo_transaction_lock WHERE id = 1 FOR UPDATE").Scan(&id); err != nil {
-			return err
-		}
+	scope := ports.DatasetScope(ctx)
+	if err := s.lockWriters(ctx, tx, scope); err != nil {
+		return err
 	}
-	if err := fn(context.WithValue(ctx, txKey{}, tx)); err != nil {
+	txCtx := context.WithValue(ctx, txKey{}, tx)
+	if len(scope) > 0 {
+		txCtx = context.WithValue(txCtx, lockScopeKey{}, scope)
+	}
+	if err := fn(txCtx); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -248,9 +244,9 @@ func (s *Store) GetDataset(ctx context.Context, id string) (domain.Dataset, erro
 }
 
 func (s *Store) SaveDataset(ctx context.Context, ds domain.Dataset) error {
-	return s.WithinTx(ctx, func(txCtx context.Context) error {
+	return s.datasetTx(ctx, func(txCtx context.Context) error {
 		return s.saveDataset(txCtx, ds)
-	})
+	}, ds.ID)
 }
 
 func (s *Store) saveDataset(ctx context.Context, ds domain.Dataset) error {
@@ -284,7 +280,7 @@ func (s *Store) saveDataset(ctx context.Context, ds domain.Dataset) error {
 }
 
 func (s *Store) DeleteDataset(ctx context.Context, id string) error {
-	return s.WithinTx(ctx, func(txCtx context.Context) error {
+	return s.datasetTx(ctx, func(txCtx context.Context) error {
 		ex := s.conn(txCtx)
 		for _, table := range []string{"fastygo_records", "fastygo_tombstones", "fastygo_idempotency", "fastygo_index_defs", "fastygo_index_entries", "fastygo_sync_conflicts"} {
 			if _, err := ex.ExecContext(txCtx, s.q("DELETE FROM "+table+" WHERE dataset_id = ?"), id); err != nil {
@@ -300,7 +296,7 @@ func (s *Store) DeleteDataset(ctx context.Context, id string) error {
 			return fmt.Errorf("%w: dataset %q", domain.ErrNotFound, id)
 		}
 		return nil
-	})
+	}, id)
 }
 
 // --- RecordStore ---
@@ -349,7 +345,7 @@ func (s *Store) CreateRecord(ctx context.Context, rec domain.Record) (domain.Rec
 		return domain.Record{}, err
 	}
 	var created domain.Record
-	err := s.WithinTx(ctx, func(txCtx context.Context) error {
+	err := s.datasetTx(ctx, func(txCtx context.Context) error {
 		ex := s.conn(txCtx)
 		rev, err := bumpDatasetRevisionExec(txCtx, ex, s.dialect, rec.DatasetID)
 		if err != nil {
@@ -392,7 +388,7 @@ func (s *Store) CreateRecord(ctx context.Context, rec domain.Record) (domain.Rec
 		}
 		created = rec
 		return s.reindex(txCtx, rec)
-	})
+	}, rec.DatasetID)
 	return created, err
 }
 
@@ -401,7 +397,7 @@ func (s *Store) UpdateRecord(ctx context.Context, rec domain.Record, expectedVer
 		return domain.Record{}, err
 	}
 	var updated domain.Record
-	err := s.WithinTx(ctx, func(txCtx context.Context) error {
+	err := s.datasetTx(ctx, func(txCtx context.Context) error {
 		ex := s.conn(txCtx)
 		var currentVersion int64
 		var createdStr string
@@ -446,13 +442,13 @@ func (s *Store) UpdateRecord(ctx context.Context, rec domain.Record, expectedVer
 		}
 		updated = rec
 		return s.reindex(txCtx, rec)
-	})
+	}, rec.DatasetID)
 	return updated, err
 }
 
 func (s *Store) DeleteRecord(ctx context.Context, datasetID, collection, id string) (domain.Tombstone, error) {
 	var tb domain.Tombstone
-	err := s.WithinTx(ctx, func(txCtx context.Context) error {
+	err := s.datasetTx(ctx, func(txCtx context.Context) error {
 		ex := s.conn(txCtx)
 		var version int64
 		err := ex.QueryRowContext(txCtx, s.q(
@@ -485,7 +481,7 @@ func (s *Store) DeleteRecord(ctx context.Context, datasetID, collection, id stri
 			return err
 		}
 		return s.dropEntries(txCtx, datasetID, collection, id)
-	})
+	}, datasetID)
 	return tb, err
 }
 
@@ -513,11 +509,11 @@ func (s *Store) RecordIdempotency(ctx context.Context, datasetID, key, recordID 
 
 func (s *Store) ExportSnapshot(ctx context.Context, datasetID string, sinceRevision int64) (domain.Snapshot, error) {
 	var snap domain.Snapshot
-	err := s.WithinTx(ctx, func(ctx context.Context) error {
+	err := s.datasetTx(ctx, func(ctx context.Context) error {
 		var err error
 		snap, err = s.exportSnapshot(ctx, datasetID, sinceRevision)
 		return err
-	})
+	}, datasetID)
 	return snap, err
 }
 
@@ -579,7 +575,7 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 	if err := snap.Validate(); err != nil {
 		return err
 	}
-	err := s.WithinTx(ctx, func(txCtx context.Context) error {
+	err := s.datasetTx(ctx, func(txCtx context.Context) error {
 		ex := s.conn(txCtx)
 		var currentFP string
 		var currentRev int64
@@ -690,10 +686,10 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 			return err
 		}
 		return nil
-	})
+	}, snap.DatasetID)
 	// Persist conflicts after the rejected import rolled back, unless an outer transaction owns ctx.
 	var ce *domain.SyncConflictError
-	if _, nested := ctx.Value(txKey{}).(*sql.Tx); !nested && errors.As(err, &ce) {
+	if !inTx(ctx) && errors.As(err, &ce) {
 		if recErr := s.RecordSyncConflicts(ctx, ce.Conflicts); recErr != nil {
 			return errors.Join(err, recErr)
 		}
@@ -728,7 +724,7 @@ func (s *Store) Enqueue(ctx context.Context, job domain.Job) error {
 	if job.CreatedAt.IsZero() {
 		job.CreatedAt = time.Now().UTC()
 	}
-	return s.WithinTx(ctx, func(ctx context.Context) error { return s.enqueue(ctx, job) })
+	return s.datasetTx(ctx, func(ctx context.Context) error { return s.enqueue(ctx, job) }, job.DatasetID)
 }
 
 // Dequeue removes the oldest pending job. Prefer Claim and Ack for reliable delivery.
@@ -836,7 +832,7 @@ func (s *Store) ImportIdempotency(ctx context.Context, datasetID string, keys ma
 	if len(keys) == 0 {
 		return nil
 	}
-	return s.WithinTx(ctx, func(txCtx context.Context) error {
+	return s.datasetTx(ctx, func(txCtx context.Context) error {
 		ex := s.conn(txCtx)
 		for k, v := range keys {
 			if _, err := ex.ExecContext(txCtx, s.q(s.dialect.InsertIdempotencyIgnoreSQL()), datasetID, k, v); err != nil {
@@ -844,7 +840,7 @@ func (s *Store) ImportIdempotency(ctx context.Context, datasetID string, keys ma
 			}
 		}
 		return nil
-	})
+	}, datasetID)
 }
 
 func (s *Store) ListJobs(ctx context.Context) ([]domain.Job, error) {

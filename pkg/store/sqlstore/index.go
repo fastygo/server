@@ -19,7 +19,7 @@ func (s *Store) EnsureIndex(ctx context.Context, datasetID string, spec domain.I
 	if err := spec.Validate(); err != nil {
 		return err
 	}
-	return s.WithinTx(ctx, func(ctx context.Context) error {
+	return s.datasetTx(ctx, func(ctx context.Context) error {
 		if _, err := s.GetDataset(ctx, datasetID); err != nil {
 			return err
 		}
@@ -52,7 +52,7 @@ func (s *Store) EnsureIndex(ctx context.Context, datasetID string, spec domain.I
 			}
 		}
 		return nil
-	})
+	}, datasetID)
 }
 
 func (s *Store) GetIndex(ctx context.Context, datasetID, collection, name string) (domain.IndexSpec, error) {

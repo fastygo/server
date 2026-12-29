@@ -128,6 +128,8 @@ func RunConcurrencySuite(t *testing.T, a, b ports.Store) {
 		t.Fatalf("claimed %d, left %d", total.Load(), a.Len())
 	}
 
+	runScopedConcurrency(t, a, b, parallel)
+
 	// Identifier limits shared by every driver.
 	long := strings.Repeat("x", 63)
 	_, err = a.CreateRecord(ctx, domain.Record{ID: long, DatasetID: "conc", Collection: strings.Repeat("c", 64), Data: map[string]any{}})

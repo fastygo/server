@@ -151,7 +151,7 @@ func (s *CoreService) CreateDataset(ctx context.Context, p domain.Principal, ds 
 		s.mu.Lock()
 		s.models[fp] = model
 		s.mu.Unlock()
-		err = s.WithinTx(ctx, func(ctx context.Context) error {
+		err = s.WithinTx(scoped(ctx, ds.ID), func(ctx context.Context) error {
 			if err := s.datasets.SaveDataset(ctx, ds); err != nil {
 				return err
 			}
@@ -190,7 +190,7 @@ func (s *CoreService) SetDatasetSchema(ctx context.Context, p domain.Principal, 
 		return domain.Dataset{}, err
 	}
 	var result domain.Dataset
-	err := s.WithinTx(ctx, func(txCtx context.Context) error {
+	err := s.WithinTx(scoped(ctx, datasetID), func(txCtx context.Context) error {
 		ds, err := s.datasets.GetDataset(txCtx, datasetID)
 		if err != nil {
 			return err
@@ -270,7 +270,7 @@ func (s *CoreService) RegisterMutationBinding(ctx context.Context, p domain.Prin
 			return fmt.Errorf("%w: binding allows unknown field %q", domain.ErrValidation, f)
 		}
 	}
-	return s.WithinTx(ctx, func(txCtx context.Context) error {
+	return s.WithinTx(scoped(ctx, datasetID), func(txCtx context.Context) error {
 		ds, err := s.datasets.GetDataset(txCtx, datasetID)
 		if err != nil {
 			return err
@@ -472,7 +472,7 @@ func (s *CoreService) SubmitIntake(ctx context.Context, p domain.Principal, data
 	var out domain.Record
 	var duplicate bool
 	transactional := s.transactor() != nil
-	err = s.WithinTx(ctx, func(txCtx context.Context) error {
+	err = s.WithinTx(scoped(ctx, datasetID), func(txCtx context.Context) error {
 		newRecID := newID("in")
 		resumed := false
 		if strings.TrimSpace(env.IdempotencyKey) != "" {
@@ -534,8 +534,8 @@ func (s *CoreService) ExecuteAction(ctx context.Context, p domain.Principal, dat
 	// Mutating actions work on complete records so business rules stay correct;
 	// their results are redacted for callers without pii.read.
 	internal := act.cap == domain.CapRecordsWrite && !domain.CanOn(p, datasetID, domain.CapPIIRead)
-	scoped := context.WithValue(ctx, actionScopeKey{}, actionScope{module: act.module, datasetID: datasetID, internal: internal})
-	out, err := act.handler(scoped, ports.ActionRequest{
+	actCtx := context.WithValue(scoped(ctx, datasetID), actionScopeKey{}, actionScope{module: act.module, datasetID: datasetID, internal: internal})
+	out, err := act.handler(actCtx, ports.ActionRequest{
 		DatasetID: datasetID,
 		Action:    fullAction,
 		Principal: p,
@@ -571,7 +571,7 @@ func (s *CoreService) ApplySnapshot(ctx context.Context, p domain.Principal, sna
 	if err := snap.Validate(); err != nil {
 		return err
 	}
-	err := s.WithinTx(ctx, func(ctx context.Context) error {
+	err := s.WithinTx(scoped(ctx, snap.DatasetID), func(ctx context.Context) error {
 		if err := s.validateSnapshotRecords(ctx, snap); err != nil {
 			return err
 		}

@@ -27,6 +27,7 @@
 - `migrate.Verify` compares mutation bindings and tombstone versions.
 - Every store requires the current record version on update; PATCH without a version is rejected.
 - `CoreService.Atomic` fails closed with `ErrTransactionRequired` when the store has no `ports.Transactor`; intake retries recover on non-transactional adapters.
+- Per-dataset write locking on PostgreSQL and MariaDB (`ports.WithDatasets`), with sorted lock order for multi-dataset transactions.
 
 ## Planned / Not Yet Implemented
 - Direct dependency on `go.laravel.com` runtime (standalone binary currently serves pure `net/http`; host apps mount via `pkg/mount`).

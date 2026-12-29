@@ -38,6 +38,7 @@ func (s *Store) createExtensions(ctx context.Context) error {
 		return err
 	}
 	if err := s.execAll(ctx,
+		s.extTable("fastygo_dataset_locks", "dataset_id {id} PRIMARY KEY"),
 		s.extTable("fastygo_sync_conflicts", `dataset_id {id} NOT NULL, collection {id} NOT NULL, id {id} NOT NULL,
 			conflict_json {text} NOT NULL, PRIMARY KEY (dataset_id, collection, id)`),
 	); err != nil {

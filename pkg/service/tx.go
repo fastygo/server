@@ -31,6 +31,14 @@ func (s *CoreService) transactor() ports.Transactor {
 	return nil
 }
 
+// scoped declares the dataset of a unit of work unless the caller already declared a scope.
+func scoped(ctx context.Context, datasetID string) context.Context {
+	if datasetID == "" || len(ports.DatasetScope(ctx)) > 0 {
+		return ctx
+	}
+	return ports.WithDatasets(ctx, datasetID)
+}
+
 // Atomic runs fn in a store transaction and refuses to run when the store offers none.
 func (s *CoreService) Atomic(ctx context.Context, fn func(txCtx context.Context) error) error {
 	tx := s.transactor()

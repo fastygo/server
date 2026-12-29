@@ -59,14 +59,21 @@ func (s *Store) enqueue(ctx context.Context, job domain.Job) error {
 	if payload == "" {
 		payload = "null"
 	}
-	if _, err := ex.ExecContext(ctx, s.q(
-		`INSERT INTO fastygo_jobs (id, dataset_id, topic, payload_json, created_at) VALUES (?, ?, ?, ?, ?)`,
-	), job.ID, job.DatasetID, job.Topic, payload, formatTime(job.CreatedAt)); err != nil {
-		return err
-	}
+	insert := s.q(`INSERT INTO fastygo_jobs (id, dataset_id, topic, payload_json, created_at) VALUES (?, ?, ?, ?, ?)`)
+	args := []any{job.ID, job.DatasetID, job.Topic, payload, formatTime(job.CreatedAt)}
 	var seq int64
-	if err := ex.QueryRowContext(ctx, "SELECT MAX(seq) FROM fastygo_jobs").Scan(&seq); err != nil {
-		return err
+	if s.dialect.Name() == "postgres" {
+		if err := ex.QueryRowContext(ctx, insert+" RETURNING seq", args...).Scan(&seq); err != nil {
+			return err
+		}
+	} else {
+		res, err := ex.ExecContext(ctx, insert, args...)
+		if err != nil {
+			return err
+		}
+		if seq, err = res.LastInsertId(); err != nil {
+			return err
+		}
 	}
 	dead := 0
 	if job.Dead {

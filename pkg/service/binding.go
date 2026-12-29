@@ -33,7 +33,7 @@ func (s *CoreService) MountModule(ctx context.Context, p domain.Principal, datas
 		return fmt.Errorf("%w: module %q cannot be mounted on a dataset", domain.ErrValidation, module)
 	}
 	var binding ports.ModuleBinding
-	err := s.WithinTx(ctx, func(ctx context.Context) error {
+	err := s.WithinTx(scoped(ctx, datasetID), func(ctx context.Context) error {
 		model, err := s.getModel(ctx, datasetID)
 		if err != nil {
 			return err
