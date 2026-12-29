@@ -58,7 +58,7 @@ flowchart TD
 
 ## Sync
 
-Snapshots and deltas replicate one dataset between replicas. An incoming record replaces an older local version. At the same version an identical replay is ignored and a diverging edit is rejected and stored as a sync conflict for the host to resolve.
+Snapshots and deltas replicate one dataset between replicas. An incoming record replaces an older local version. At the same version an identical replay is ignored and a diverging edit is rejected and stored as a sync conflict for the host to resolve. `CoreService.ApplySnapshot` validates every imported record against the active schema before committing.
 
 ## Storage
 

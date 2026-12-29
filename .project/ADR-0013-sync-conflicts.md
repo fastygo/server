@@ -15,9 +15,11 @@ Two replicas could independently edit a record to the same version. Importing on
 - Diverging content at the same version rejects the whole import with `*domain.SyncConflictError`, which wraps `ErrVersionConflict`.
 - Conflicts are stored with both sides in `ports.ConflictStore` (table `fastygo_sync_conflicts`) after the import rolls back.
 - Hosts list and resolve conflicts through `CoreService.SyncConflicts` and `ResolveSyncConflict` or `/datasets/{dataset}/conflicts`.
+- `CoreService.ApplySnapshot` validates every record against the active Entity v3 schema in the same transaction as the import.
 
 ## Consequences
 
 - The host resolves a conflict by writing the chosen content as a new version and then deleting the conflict entry.
-- When `ApplySnapshot` runs inside an outer transaction, the caller must persist the conflicts from the returned error.
+- When a store's `ApplySnapshot` runs inside an outer transaction, the caller persists the conflicts from the returned error; `CoreService.ApplySnapshot` does this.
+- `migrate.Copy` uses the store directly and copies records as stored.
 - Independent edits that reached different versions are still ordered by version.

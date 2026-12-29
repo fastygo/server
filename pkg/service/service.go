@@ -559,7 +559,16 @@ func (s *CoreService) ApplySnapshot(ctx context.Context, p domain.Principal, sna
 	if err := s.checkSnapshotPII(ctx, p, snap.DatasetID); err != nil {
 		return err
 	}
-	return s.snapshots.ApplySnapshot(ctx, snap)
+	if err := snap.Validate(); err != nil {
+		return err
+	}
+	err := s.WithinTx(ctx, func(ctx context.Context) error {
+		if err := s.validateSnapshotRecords(ctx, snap); err != nil {
+			return err
+		}
+		return s.snapshots.ApplySnapshot(ctx, snap)
+	})
+	return s.keepConflicts(ctx, err)
 }
 
 // BuildOpenAPI generates a deterministic OpenAPI 3.1 YAML document from active datasets and modules.
