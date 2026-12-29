@@ -18,6 +18,7 @@ type Factory func(t *testing.T) ports.Store
 func RunContractSuite(t *testing.T, newStore Factory) {
 	t.Helper()
 	runIndexSuite(t, newStore)
+	runQueueSuite(t, newStore)
 
 	t.Run("DatasetLifecycle", func(t *testing.T) {
 		ctx := context.Background()

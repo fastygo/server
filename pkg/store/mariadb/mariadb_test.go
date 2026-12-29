@@ -78,7 +78,7 @@ func TestMariaDBLiveContractSuite(t *testing.T) {
 		if err != nil {
 			t.Fatalf("mariadb.Open: %v", err)
 		}
-		for _, tbl := range []string{"fastygo_jobs", "fastygo_media_blobs", "fastygo_idempotency", "fastygo_tombstones", "fastygo_records", "fastygo_datasets", "fastygo_index_defs", "fastygo_index_entries"} {
+		for _, tbl := range []string{"fastygo_jobs", "fastygo_media_blobs", "fastygo_idempotency", "fastygo_tombstones", "fastygo_records", "fastygo_datasets", "fastygo_index_defs", "fastygo_index_entries", "fastygo_job_state"} {
 			if _, err := st.DB().Exec(`TRUNCATE TABLE ` + tbl); err != nil {
 				t.Fatalf("truncate %s: %v", tbl, err)
 			}

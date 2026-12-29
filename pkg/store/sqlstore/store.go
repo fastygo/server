@@ -680,37 +680,23 @@ func (s *Store) Enqueue(ctx context.Context, job domain.Job) error {
 	if job.CreatedAt.IsZero() {
 		job.CreatedAt = time.Now().UTC()
 	}
-	_, err := s.conn(ctx).ExecContext(ctx, s.q(
-		`INSERT INTO fastygo_jobs (id, dataset_id, topic, payload_json, created_at) VALUES (?, ?, ?, ?, ?)`,
-	), job.ID, job.DatasetID, job.Topic, string(job.Payload), formatTime(job.CreatedAt))
-	return err
+	return s.WithinTx(ctx, func(ctx context.Context) error { return s.enqueue(ctx, job) })
 }
 
+// Dequeue removes the oldest pending job. Prefer Claim and Ack for reliable delivery.
 func (s *Store) Dequeue(ctx context.Context) (domain.Job, bool, error) {
 	var job domain.Job
 	var found bool
 	err := s.WithinTx(ctx, func(txCtx context.Context) error {
-		ex := s.conn(txCtx)
-		var seq int64
-		var payloadStr, createdStr string
-		err := ex.QueryRowContext(txCtx, s.q(
-			`SELECT seq, id, dataset_id, topic, payload_json, created_at FROM fastygo_jobs ORDER BY seq ASC LIMIT 1`,
-		)).Scan(&seq, &job.ID, &job.DatasetID, &job.Topic, &payloadStr, &createdStr)
+		seq, j, err := scanJob(s.conn(txCtx).QueryRowContext(txCtx, jobSelect+" WHERE COALESCE(s.dead, 0) = 0 AND COALESCE(s.lease_token, '') = '' ORDER BY j.seq ASC LIMIT 1"))
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if _, err := ex.ExecContext(txCtx, s.q(`DELETE FROM fastygo_jobs WHERE seq = ?`), seq); err != nil {
-			return err
-		}
-		if payloadStr != "" {
-			job.Payload = json.RawMessage(payloadStr)
-		}
-		job.CreatedAt = parseTime(createdStr)
-		found = true
-		return nil
+		job, found = j, true
+		return s.deleteJob(txCtx, seq)
 	})
 	return job, found, err
 }
@@ -814,25 +800,5 @@ func (s *Store) ImportIdempotency(ctx context.Context, datasetID string, keys ma
 }
 
 func (s *Store) ListJobs(ctx context.Context) ([]domain.Job, error) {
-	rows, err := s.conn(ctx).QueryContext(ctx, s.q(
-		`SELECT id, dataset_id, topic, payload_json, created_at FROM fastygo_jobs ORDER BY seq ASC`,
-	))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]domain.Job, 0)
-	for rows.Next() {
-		var job domain.Job
-		var payloadStr, createdStr string
-		if err := rows.Scan(&job.ID, &job.DatasetID, &job.Topic, &payloadStr, &createdStr); err != nil {
-			return nil, err
-		}
-		if payloadStr != "" {
-			job.Payload = json.RawMessage(payloadStr)
-		}
-		job.CreatedAt = parseTime(createdStr)
-		out = append(out, job)
-	}
-	return out, rows.Err()
+	return s.listJobs(ctx, jobSelect+" ORDER BY j.seq ASC")
 }

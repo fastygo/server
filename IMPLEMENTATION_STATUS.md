@@ -11,6 +11,7 @@
 - SQL drivers: pure-Go SQLite (`modernc.org/sqlite`), PostgreSQL (`pgx/v5`), MariaDB (`go-sql-driver/mysql`) sharing `pkg/store/sqlstore`.
 - Dataset-scoped RBAC (`ScopedPrincipal`, read/write/admin grants) enforced in `CoreService`, REST, and MCP; PII redaction on writes and action results; `AllowedFields` enforced on intake.
 - Secondary and unique record indexes (`ports.IndexStore`) with normalization and partial filters on memory and SQL drivers.
+- Transactional outbox dispatcher (`pkg/outbox`) with leases, idempotency keys, backoff retries, and dead letters.
 
 ## Planned / Not Yet Implemented
 - Automatic background job worker loop / distributed queue locking (`FOR UPDATE SKIP LOCKED`) for concurrent multi-worker dequeue.

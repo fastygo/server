@@ -3,6 +3,7 @@ package ports
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/fastygo/server/pkg/domain"
 )
@@ -51,6 +52,32 @@ type JobQueue interface {
 	Enqueue(ctx context.Context, job domain.Job) error
 	Dequeue(ctx context.Context) (domain.Job, bool, error)
 	Len() int
+}
+
+// ClaimOptions selects the next job to lease.
+type ClaimOptions struct {
+	Now         time.Time
+	Lease       time.Duration
+	MaxAttempts int      // jobs that exhausted their attempts through expired leases are dead-lettered
+	Topics      []string // empty means every topic
+}
+
+// RetryOptions describes how a failed job is rescheduled.
+type RetryOptions struct {
+	Now         time.Time
+	Delay       time.Duration
+	MaxAttempts int
+	Error       string
+}
+
+// LeasedQueue adds at-least-once delivery with leases, retries, and dead letters.
+type LeasedQueue interface {
+	JobQueue
+	Claim(ctx context.Context, opts ClaimOptions) (domain.Job, bool, error)
+	Ack(ctx context.Context, job domain.Job) error
+	Retry(ctx context.Context, job domain.Job, opts RetryOptions) (dead bool, err error)
+	DeadLetters(ctx context.Context) ([]domain.Job, error)
+	Requeue(ctx context.Context, datasetID, id string) error
 }
 
 // ActionRequest passes a validated non-CRUD domain action call to a registered Module.

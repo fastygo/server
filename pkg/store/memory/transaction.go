@@ -44,7 +44,7 @@ type memoryState struct {
 	tombstones  map[string][]domain.Tombstone
 	idempotency map[string]map[string]string
 	blobs       map[string][]byte
-	jobs        []domain.Job
+	jobs        []queuedJob
 	indexDefs   indexSet
 }
 

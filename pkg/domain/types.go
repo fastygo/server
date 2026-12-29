@@ -165,6 +165,13 @@ type Job struct {
 	Topic     string          `json:"topic"`
 	Payload   json.RawMessage `json:"payload"`
 	CreatedAt time.Time       `json:"createdAt"`
+	// IdempotencyKey suppresses duplicate enqueues within a dataset while the job is queued.
+	IdempotencyKey string `json:"idempotencyKey,omitempty"`
+	Attempts       int    `json:"attempts,omitempty"`
+	LastError      string `json:"lastError,omitempty"`
+	Dead           bool   `json:"dead,omitempty"`
+	// LeaseToken identifies the current claim.
+	LeaseToken string `json:"-"`
 }
 
 func (j Job) Validate() error {

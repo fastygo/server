@@ -21,7 +21,7 @@ type Store struct {
 	tombstones  map[string][]domain.Tombstone                  // dataset -> tombstones
 	idempotency map[string]map[string]string                   // dataset -> key -> recordID
 	blobs       map[string][]byte
-	jobs        []domain.Job
+	jobs        []queuedJob
 	indexDefs   indexSet
 }
 
@@ -432,7 +432,15 @@ func (s *Store) Enqueue(ctx context.Context, job domain.Job) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.jobs = append(s.jobs, job)
+	if job.IdempotencyKey != "" {
+		for _, j := range s.jobs {
+			if j.DatasetID == job.DatasetID && j.IdempotencyKey == job.IdempotencyKey {
+				return nil
+			}
+		}
+	}
+	job.LeaseToken = ""
+	s.jobs = append(s.jobs, queuedJob{Job: job})
 	return nil
 }
 
@@ -442,12 +450,13 @@ func (s *Store) Dequeue(ctx context.Context) (domain.Job, bool, error) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.jobs) == 0 {
-		return domain.Job{}, false, nil
+	for i, j := range s.jobs {
+		if !j.Dead && j.LeaseToken == "" {
+			s.jobs = append(s.jobs[:i:i], s.jobs[i+1:]...)
+			return j.Job, true, nil
+		}
 	}
-	job := s.jobs[0]
-	s.jobs = s.jobs[1:]
-	return job, true, nil
+	return domain.Job{}, false, nil
 }
 
 func cloneRecord(r domain.Record) domain.Record {
@@ -514,7 +523,10 @@ func (s *Store) ListJobs(ctx context.Context) ([]domain.Job, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]domain.Job, len(s.jobs))
-	copy(out, s.jobs)
+	for i, j := range s.jobs {
+		out[i] = j.Job
+		out[i].LeaseToken = ""
+	}
 	return out, nil
 }
 

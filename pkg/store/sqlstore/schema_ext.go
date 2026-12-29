@@ -44,7 +44,10 @@ func (s *Store) createExtensions(ctx context.Context) error {
 		"idx_fastygo_index_lookup", "dataset_id, collection, name, idx_key"); err != nil {
 		return err
 	}
-	return nil
+	return s.createIndexed(ctx, "fastygo_job_state", `seq {int} PRIMARY KEY, attempts {int} NOT NULL,
+		available_at {int} NOT NULL, lease_token {id} NOT NULL, dead {int} NOT NULL,
+		last_error {text} NOT NULL, idem_hash {key} NULL, idem_key {text} NOT NULL, UNIQUE (idem_hash)`,
+		"idx_fastygo_job_state_ready", "dead, available_at")
 }
 
 // createIndexed creates a table together with one secondary index.
