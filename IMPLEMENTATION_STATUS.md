@@ -25,6 +25,7 @@
 - Monotonic record versions across delete and re-create (`Tombstone.Version`), so re-created IDs propagate through delta sync.
 - `migrate.Verify` compares queued job IDs, topics, payloads, and states instead of only the queue length.
 - `migrate.Verify` compares mutation bindings and tombstone versions.
+- Every store requires the current record version on update; PATCH without a version is rejected.
 
 ## Planned / Not Yet Implemented
 - Direct dependency on `go.laravel.com` runtime (standalone binary currently serves pure `net/http`; host apps mount via `pkg/mount`).

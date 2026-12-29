@@ -35,6 +35,22 @@ func mustExport(t *testing.T, st ports.Store, since int64) domain.Snapshot {
 }
 
 func runSyncSuite(t *testing.T, newStore Factory) {
+	t.Run("UpdateRequiresExpectedVersion", func(t *testing.T) {
+		ctx := context.Background()
+		st := syncStore(t, newStore)
+		if _, err := st.CreateRecord(ctx, syncRec("n1", "one")); err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range []int64{0, -1} {
+			if _, err := st.UpdateRecord(ctx, syncRec("n1", "two"), v); !errors.Is(err, domain.ErrVersionConflict) {
+				t.Fatalf("expected version %d: got %v", v, err)
+			}
+		}
+		if got, _ := st.GetRecord(ctx, "sync", "notes", "n1"); got.Version != 1 || got.Data["v"] != "one" {
+			t.Fatalf("record changed: %+v", got)
+		}
+	})
+
 	t.Run("SyncDeleteAndRecreatePropagates", func(t *testing.T) {
 		ctx := context.Background()
 		st := syncStore(t, newStore)

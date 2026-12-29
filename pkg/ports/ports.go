@@ -21,6 +21,7 @@ type RecordStore interface {
 	ListRecords(ctx context.Context, datasetID, collection string) ([]domain.Record, error)
 	GetRecord(ctx context.Context, datasetID, collection, id string) (domain.Record, error)
 	CreateRecord(ctx context.Context, rec domain.Record) (domain.Record, error)
+	// UpdateRecord requires expectedVersion to equal the stored version; zero is a conflict.
 	UpdateRecord(ctx context.Context, rec domain.Record, expectedVersion int64) (domain.Record, error)
 	DeleteRecord(ctx context.Context, datasetID, collection, id string) (domain.Tombstone, error)
 	RecordIdempotency(ctx context.Context, datasetID, key, recordID string) (existingRecordID string, alreadyExists bool, err error)

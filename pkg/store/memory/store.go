@@ -211,7 +211,7 @@ func (s *Store) UpdateRecord(ctx context.Context, rec domain.Record, expectedVer
 	if !ok {
 		return domain.Record{}, domain.ErrNotFound
 	}
-	if expectedVersion > 0 && existing.Version != expectedVersion {
+	if existing.Version != expectedVersion {
 		return domain.Record{}, fmt.Errorf("%w: expected version %d, actual %d", domain.ErrVersionConflict, expectedVersion, existing.Version)
 	}
 	if err := s.checkRecordUnique(rec); err != nil {
