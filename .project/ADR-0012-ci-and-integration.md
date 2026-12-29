@@ -17,4 +17,4 @@ The push gate and the live database suites only ran on developer machines, and c
 
 ## Consequences
 
-- Cross-repo CI needs a read-only token for the private repositories. Without it the integration job is skipped with a warning.
+- Cross-repo CI needs a read-only token for the private repositories. Without it the integration job fails with an explicit error.

@@ -18,33 +18,25 @@ jobs:
       - name: Check cross-repo token
         env:
           TOKEN: ${{ secrets.FASTYGO_CI_TOKEN }}
-        id: token
         run: |
           if [ -z "$TOKEN" ]; then
-            echo "::warning::FASTYGO_CI_TOKEN is not set; skipping cross-repo integration tests."
-            echo "ok=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "ok=true" >> "$GITHUB_OUTPUT"
+            echo "::error title=Missing FASTYGO_CI_TOKEN::FASTYGO_CI_TOKEN is not set. Add an Actions secret with read access to fastygo/cms and fastygo/crm to run the cross-repo integration tests."
+            exit 1
           fi
-      - if: steps.token.outputs.ok == 'true'
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           path: server
-      - if: steps.token.outputs.ok == 'true'
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           repository: fastygo/cms
           token: ${{ secrets.FASTYGO_CI_TOKEN }}
           path: cms
-      - if: steps.token.outputs.ok == 'true'
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           repository: fastygo/crm
           token: ${{ secrets.FASTYGO_CI_TOKEN }}
           path: crm
-      - if: steps.token.outputs.ok == 'true'
-        uses: actions/setup-go@v5
+      - uses: actions/setup-go@v5
         with:
           go-version-file: server/go.mod
-      - if: steps.token.outputs.ok == 'true'
-        run: bash server/scripts/integration.sh
+      - run: bash server/scripts/integration.sh
