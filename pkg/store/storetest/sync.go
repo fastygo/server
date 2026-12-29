@@ -35,6 +35,107 @@ func mustExport(t *testing.T, st ports.Store, since int64) domain.Snapshot {
 }
 
 func runSyncSuite(t *testing.T, newStore Factory) {
+	t.Run("SyncDeleteAndRecreatePropagates", func(t *testing.T) {
+		ctx := context.Background()
+		st := syncStore(t, newStore)
+		r, err := st.CreateRecord(ctx, syncRec("n1", "first"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err = st.UpdateRecord(ctx, syncRec("n1", "second"), r.Version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tb, err := st.DeleteRecord(ctx, "sync", "notes", "n1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tb.Version != r.Version {
+			t.Fatalf("tombstone version %d, want %d", tb.Version, r.Version)
+		}
+		deleted := mustExport(t, st, 0)
+		if len(deleted.Tombstones) != 1 || deleted.Tombstones[0].Version != r.Version {
+			t.Fatalf("exported tombstone lost its version: %+v", deleted.Tombstones)
+		}
+		again, err := st.CreateRecord(ctx, syncRec("n1", "again"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if again.Version != r.Version+1 {
+			t.Fatalf("recreated version %d, want %d", again.Version, r.Version+1)
+		}
+
+		// A replica still holding the old record accepts the recreation.
+		old, err := st.CreateRecord(ctx, syncRec("n2", "old"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		old, err = st.UpdateRecord(ctx, syncRec("n2", "old2"), old.Version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		remote := syncRec("n2", "reborn")
+		remote.Version, remote.Revision = old.Version+1, old.Revision+2
+		delta := mustExport(t, st, 0)
+		delta.Tombstones = nil
+		delta.Collections = map[string][]domain.Record{"notes": {remote}}
+		if err := st.ApplySnapshot(ctx, delta); err != nil {
+			t.Fatalf("recreated record rejected: %v", err)
+		}
+		if got, _ := st.GetRecord(ctx, "sync", "notes", "n2"); got.Data["v"] != "reborn" {
+			t.Fatalf("recreation not applied: %+v", got)
+		}
+
+		// A replica holding the tombstone accepts a later incarnation even with a lower revision.
+		gone, err := st.DeleteRecord(ctx, "sync", "notes", "n2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		stale := remote
+		stale.Revision = gone.Revision + 10
+		delta.Collections = map[string][]domain.Record{"notes": {stale}}
+		if err := st.ApplySnapshot(ctx, delta); !errors.Is(err, domain.ErrVersionConflict) {
+			t.Fatalf("deleted incarnation resurrected: %v", err)
+		}
+		next := syncRec("n2", "third")
+		next.Version, next.Revision = gone.Version+1, 1
+		delta.Collections = map[string][]domain.Record{"notes": {next}}
+		if err := st.ApplySnapshot(ctx, delta); err != nil {
+			t.Fatalf("later incarnation rejected: %v", err)
+		}
+		if snap := mustExport(t, st, 0); len(snap.Tombstones) != 0 {
+			t.Fatalf("superseded tombstone kept: %+v", snap.Tombstones)
+		}
+		// The old tombstone cannot remove the later incarnation.
+		gone.Revision = 100
+		delta.Collections = map[string][]domain.Record{}
+		delta.Tombstones = []domain.Tombstone{gone}
+		if err := st.ApplySnapshot(ctx, delta); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.GetRecord(ctx, "sync", "notes", "n2"); err != nil {
+			t.Fatalf("old tombstone removed later incarnation: %v", err)
+		}
+		// A tombstone of the current incarnation removes it.
+		cur := gone
+		cur.Version, cur.Revision = next.Version, 1
+		delta.Tombstones = []domain.Tombstone{cur}
+		if err := st.ApplySnapshot(ctx, delta); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.GetRecord(ctx, "sync", "notes", "n2"); !errors.Is(err, domain.ErrNotFound) {
+			t.Fatalf("current tombstone ignored: %v", err)
+		}
+		// An older tombstone does not replace a newer one.
+		delta.Tombstones = []domain.Tombstone{gone}
+		if err := st.ApplySnapshot(ctx, delta); err != nil {
+			t.Fatal(err)
+		}
+		if snap := mustExport(t, st, 0); len(snap.Tombstones) != 1 || snap.Tombstones[0].Version != cur.Version {
+			t.Fatalf("newer tombstone replaced: %+v", snap.Tombstones)
+		}
+	})
+
 	t.Run("SyncReplayIsNoopAndDivergenceConflicts", func(t *testing.T) {
 		ctx := context.Background()
 		st := syncStore(t, newStore)

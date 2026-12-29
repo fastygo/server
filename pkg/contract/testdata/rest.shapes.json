@@ -64,7 +64,8 @@
     "collection": "string",
     "deletedAt": "string",
     "id": "string",
-    "revision": "number"
+    "revision": "number",
+    "version": "number"
   },
   "error": {
     "error": "string"
@@ -171,7 +172,8 @@
         "collection": "string",
         "deletedAt": "string",
         "id": "string",
-        "revision": "number"
+        "revision": "number",
+        "version": "number"
       }
     ]
   }

@@ -68,6 +68,33 @@ type Tombstone struct {
 	ID         string    `json:"id"`
 	DeletedAt  time.Time `json:"deletedAt"`
 	Revision   int64     `json:"revision"`
+	// Version is the version of the deleted record; zero for legacy tombstones.
+	Version int64 `json:"version,omitempty"`
+}
+
+// Supersedes reports whether the tombstone outranks record r of the same ID.
+// Versioned tombstones compare record versions; legacy ones compare revisions.
+func (t Tombstone) Supersedes(r Record) bool {
+	if t.Version > 0 {
+		return r.Version <= t.Version
+	}
+	return t.Revision >= r.Revision
+}
+
+// NewerThan reports whether t is a later deletion than other.
+func (t Tombstone) NewerThan(other Tombstone) bool {
+	if t.Version > 0 && other.Version > 0 {
+		return t.Version > other.Version
+	}
+	return t.Revision > other.Revision
+}
+
+// NextVersion is the first version of a record re-created after t.
+func (t Tombstone) NextVersion() int64 {
+	if t.Version > 0 {
+		return t.Version + 1
+	}
+	return t.Revision + 1
 }
 
 func (t Tombstone) Validate() error {

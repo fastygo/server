@@ -22,6 +22,7 @@
 - GitHub Actions CI with live PostgreSQL and MariaDB suites, opt-in load workflow, and cross-repo integration tests (`scripts/integration.sh`).
 - Sync conflict detection: identical replays are no-ops, diverging edits at the same version are rejected and kept in `ports.ConflictStore` (`/datasets/{dataset}/conflicts`).
 - Snapshot imports through `CoreService` validate every record against the active Entity v3 schema inside the import transaction.
+- Monotonic record versions across delete and re-create (`Tombstone.Version`), so re-created IDs propagate through delta sync.
 
 ## Planned / Not Yet Implemented
 - Direct dependency on `go.laravel.com` runtime (standalone binary currently serves pure `net/http`; host apps mount via `pkg/mount`).

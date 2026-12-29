@@ -169,6 +169,11 @@ func (s *Store) CreateRecord(ctx context.Context, rec domain.Record) (domain.Rec
 	s.datasets[rec.DatasetID] = ds
 
 	rec.Version = 1
+	for _, tb := range s.tombstones[rec.DatasetID] {
+		if tb.Collection == rec.Collection && tb.ID == rec.ID {
+			rec.Version = tb.NextVersion()
+		}
+	}
 	rec.Revision = ds.Revision
 	rec.CreatedAt = now
 	rec.UpdatedAt = now
@@ -236,7 +241,8 @@ func (s *Store) DeleteRecord(ctx context.Context, datasetID, collection, id stri
 		return domain.Tombstone{}, domain.ErrNotFound
 	}
 	colMap := s.records[datasetID][collection]
-	if _, exists := colMap[id]; !exists {
+	existing, exists := colMap[id]
+	if !exists {
 		return domain.Tombstone{}, domain.ErrNotFound
 	}
 	delete(colMap, id)
@@ -250,6 +256,7 @@ func (s *Store) DeleteRecord(ctx context.Context, datasetID, collection, id stri
 		ID:         id,
 		DeletedAt:  now,
 		Revision:   ds.Revision,
+		Version:    existing.Version,
 	}
 	s.tombstones[datasetID] = append(s.tombstones[datasetID], tb)
 	return tb, nil
@@ -355,7 +362,7 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 			kept := nextTbs[:0:0]
 			for _, tb := range nextTbs {
 				if tb.Collection == colName && tb.ID == r.ID {
-					if tb.Revision >= r.Revision {
+					if tb.Supersedes(r) {
 						deletedLater = true
 					} else {
 						continue
@@ -379,7 +386,7 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 	}
 	for _, tb := range snap.Tombstones {
 		if colMap, ok := nextCols[tb.Collection]; ok {
-			if existing, exists := colMap[tb.ID]; exists && existing.Revision > tb.Revision {
+			if existing, exists := colMap[tb.ID]; exists && !tb.Supersedes(existing) {
 				continue
 			}
 			delete(colMap, tb.ID)
@@ -388,7 +395,7 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 		newer := false
 		for _, existing := range nextTbs {
 			if existing.Collection == tb.Collection && existing.ID == tb.ID {
-				if existing.Revision > tb.Revision {
+				if existing.NewerThan(tb) {
 					newer = true
 					kept = append(kept, existing)
 				}

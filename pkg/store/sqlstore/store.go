@@ -103,6 +103,9 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if err := s.upgradeSchema(ctx); err != nil {
 		return err
 	}
+	if err := s.upgradeTombstones(ctx); err != nil {
+		return err
+	}
 	return s.createExtensions(ctx)
 }
 
@@ -354,6 +357,13 @@ func (s *Store) CreateRecord(ctx context.Context, rec domain.Record) (domain.Rec
 		}
 		now := time.Now().UTC()
 		rec.Version = 1
+		tb, deleted, err := s.getTombstone(txCtx, rec.DatasetID, rec.Collection, rec.ID)
+		if err != nil {
+			return err
+		}
+		if deleted {
+			rec.Version = tb.NextVersion()
+		}
 		rec.Revision = rev
 		rec.CreatedAt = now
 		rec.UpdatedAt = now
@@ -372,11 +382,13 @@ func (s *Store) CreateRecord(ctx context.Context, rec domain.Record) (domain.Rec
 			}
 			return err
 		}
-		// Clear any stale tombstone for a re-created record ID so snapshot restores never delete it.
-		if _, err := ex.ExecContext(txCtx, s.q(
-			`DELETE FROM fastygo_tombstones WHERE dataset_id = ? AND collection = ? AND id = ?`,
-		), rec.DatasetID, rec.Collection, rec.ID); err != nil {
-			return err
+		// Clear the tombstone of a re-created record ID; its version continues the sequence.
+		if deleted {
+			if _, err := ex.ExecContext(txCtx, s.q(
+				`DELETE FROM fastygo_tombstones WHERE dataset_id = ? AND collection = ? AND id = ?`,
+			), rec.DatasetID, rec.Collection, rec.ID); err != nil {
+				return err
+			}
 		}
 		created = rec
 		return s.reindex(txCtx, rec)
@@ -442,15 +454,20 @@ func (s *Store) DeleteRecord(ctx context.Context, datasetID, collection, id stri
 	var tb domain.Tombstone
 	err := s.WithinTx(ctx, func(txCtx context.Context) error {
 		ex := s.conn(txCtx)
-		res, err := ex.ExecContext(txCtx, s.q(
-			`DELETE FROM fastygo_records WHERE dataset_id = ? AND collection = ? AND id = ?`,
-		), datasetID, collection, id)
+		var version int64
+		err := ex.QueryRowContext(txCtx, s.q(
+			`SELECT version FROM fastygo_records WHERE dataset_id = ? AND collection = ? AND id = ?`,
+		), datasetID, collection, id).Scan(&version)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: record %q", domain.ErrNotFound, id)
+		}
 		if err != nil {
 			return err
 		}
-		n, _ := res.RowsAffected()
-		if n == 0 {
-			return fmt.Errorf("%w: record %q", domain.ErrNotFound, id)
+		if _, err := ex.ExecContext(txCtx, s.q(
+			`DELETE FROM fastygo_records WHERE dataset_id = ? AND collection = ? AND id = ?`,
+		), datasetID, collection, id); err != nil {
+			return err
 		}
 
 		rev, err := bumpDatasetRevisionExec(txCtx, ex, s.dialect, datasetID)
@@ -462,10 +479,9 @@ func (s *Store) DeleteRecord(ctx context.Context, datasetID, collection, id stri
 			ID:         id,
 			DeletedAt:  time.Now().UTC(),
 			Revision:   rev,
+			Version:    version,
 		}
-		if _, err := ex.ExecContext(txCtx, s.q(s.dialect.UpsertTombstoneSQL()),
-			datasetID, tb.Collection, tb.ID, tb.Revision, formatTime(tb.DeletedAt),
-		); err != nil {
+		if err := s.putTombstone(txCtx, datasetID, tb); err != nil {
 			return err
 		}
 		return s.dropEntries(txCtx, datasetID, collection, id)
@@ -540,7 +556,7 @@ func (s *Store) exportSnapshot(ctx context.Context, datasetID string, sinceRevis
 	}
 
 	tRows, err := ex.QueryContext(ctx, s.q(
-		`SELECT collection, id, revision, deleted_at
+		`SELECT collection, id, revision, version, deleted_at
 		 FROM fastygo_tombstones WHERE dataset_id = ? AND revision > ? ORDER BY revision ASC, collection ASC, id ASC`,
 	), datasetID, sinceRevision)
 	if err != nil {
@@ -550,7 +566,7 @@ func (s *Store) exportSnapshot(ctx context.Context, datasetID string, sinceRevis
 	for tRows.Next() {
 		var tb domain.Tombstone
 		var deletedStr string
-		if err := tRows.Scan(&tb.Collection, &tb.ID, &tb.Revision, &deletedStr); err != nil {
+		if err := tRows.Scan(&tb.Collection, &tb.ID, &tb.Revision, &tb.Version, &deletedStr); err != nil {
 			return domain.Snapshot{}, err
 		}
 		tb.DeletedAt = parseTime(deletedStr)
@@ -600,14 +616,11 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 					}
 				}
 
-				var deletedRev int64
-				err = ex.QueryRowContext(txCtx, s.q(
-					`SELECT revision FROM fastygo_tombstones WHERE dataset_id = ? AND collection = ? AND id = ?`,
-				), snap.DatasetID, col, rec.ID).Scan(&deletedRev)
-				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				tb, deleted, err := s.getTombstone(txCtx, snap.DatasetID, col, rec.ID)
+				if err != nil {
 					return err
 				}
-				if err == nil && deletedRev >= rec.Revision {
+				if deleted && tb.Supersedes(rec) {
 					return fmt.Errorf("%w: snapshot record %s/%s was deleted later", domain.ErrVersionConflict, col, rec.ID)
 				}
 
@@ -620,11 +633,13 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 				); err != nil {
 					return err
 				}
-				// Drop any older tombstone superseded by this record revision.
-				if _, err := ex.ExecContext(txCtx, s.q(
-					`DELETE FROM fastygo_tombstones WHERE dataset_id = ? AND collection = ? AND id = ? AND revision < ?`,
-				), snap.DatasetID, col, rec.ID, rec.Revision); err != nil {
-					return err
+				// Drop the older tombstone superseded by this record.
+				if deleted {
+					if _, err := ex.ExecContext(txCtx, s.q(
+						`DELETE FROM fastygo_tombstones WHERE dataset_id = ? AND collection = ? AND id = ?`,
+					), snap.DatasetID, col, rec.ID); err != nil {
+						return err
+					}
 				}
 			}
 		}
@@ -634,15 +649,22 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 		}
 
 		for _, tb := range snap.Tombstones {
-			var existingRev int64
+			var existing domain.Record
 			err := ex.QueryRowContext(txCtx, s.q(
-				`SELECT revision FROM fastygo_records WHERE dataset_id = ? AND collection = ? AND id = ?`,
-			), snap.DatasetID, tb.Collection, tb.ID).Scan(&existingRev)
+				`SELECT version, revision FROM fastygo_records WHERE dataset_id = ? AND collection = ? AND id = ?`,
+			), snap.DatasetID, tb.Collection, tb.ID).Scan(&existing.Version, &existing.Revision)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
 			// Never let an older tombstone delete a newer re-created record.
-			if err == nil && existingRev > tb.Revision {
+			if err == nil && !tb.Supersedes(existing) {
+				continue
+			}
+			prev, found, err := s.getTombstone(txCtx, snap.DatasetID, tb.Collection, tb.ID)
+			if err != nil {
+				return err
+			}
+			if found && prev.NewerThan(tb) {
 				continue
 			}
 			if _, err := ex.ExecContext(txCtx, s.q(
@@ -650,9 +672,7 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 			), snap.DatasetID, tb.Collection, tb.ID); err != nil {
 				return err
 			}
-			if _, err := ex.ExecContext(txCtx, s.q(s.dialect.UpsertTombstoneSQL()),
-				snap.DatasetID, tb.Collection, tb.ID, tb.Revision, formatTime(tb.DeletedAt),
-			); err != nil {
+			if err := s.putTombstone(txCtx, snap.DatasetID, tb); err != nil {
 				return err
 			}
 		}
