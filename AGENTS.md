@@ -24,5 +24,40 @@
 
 See [docs/architecture.md](docs/architecture.md), [docs/capabilities.md](docs/capabilities.md), and [docs/performance.md](docs/performance.md).
 
+## Host Startup
+Every host that serves domain modules runs this sequence before accepting traffic and stops on any error. `integration/startup_test.go` checks it end to end.
+
+```go
+if err := mount.MountModules(ctx, svc, map[string][]string{"site": {"cms"}}); err != nil {
+	return err
+}
+if err := mount.CheckMounts(ctx, svc); err != nil {
+	return err
+}
+svc.RequireMounts()
+mount.Mount(mux, svc, cfg)
+```
+
+`mount.Mount` alone only logs a warning. A dataset created after startup must be mounted with `mount.MountModules` before its module actions run.
+
+## Sync Modes
+| Mode | Configuration | Guarantees | Limits |
+| --- | --- | --- | --- |
+| Mirror | `CoreService.SetSyncMode(domain.SyncMirror)` or `-sync-mode mirror`; one writer feeds the replica | Higher versions replace lower ones; identical replays are no-ops; same-version divergence is a conflict | Independent edits at different versions are overwritten |
+| Offline client | Default `domain.SyncCausal` | Descendants apply; edits of different fields merge; same-field and deletion conflicts are stored with both sides; resolving a conflict propagates the resolution | Ancestry covers the last 64 states; snapshots without ancestry conflict when they would overwrite |
+| Hub | Default `domain.SyncCausal` | Same as an offline client; every applied import gets the next local revision, so `ExportSnapshot(since)` relays it to other replicas | Each consumer keeps its own cursor per source store; a conflict rejects the whole import |
+
+## Migration
+`migrate.CopyAllWithOptions` and `migrate.Verify` cover datasets, bindings, records with ancestry, tombstones, and unresolved sync conflicts. Media, jobs, and idempotency keys are covered when their options are set. Migration does not copy index definitions (mounting modules recreates theirs) and `Verify` does not compare dataset names, entity model bodies, or timestamps.
+
+## Storage Wrappers
+A wrapper around a store must implement `ports.Transactor` itself or expose the wrapped store with `ports.Unwrapper`:
+
+```go
+func (w *Wrapper) Unwrap() ports.Store { return w.inner }
+```
+
+Otherwise `CoreService.Atomic` refuses multi-step business operations with `domain.ErrTransactionRequired` (ADR-0015). Optional ports such as `ports.ConflictStore`, `ports.IndexStore`, and `ports.QueryStore` are looked up on the wrapper directly, so forward them when the host uses them.
+
 ## Current Status
 See `IMPLEMENTATION_STATUS.md` for what is implemented, verified, and planned.
