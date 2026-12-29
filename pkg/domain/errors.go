@@ -10,4 +10,5 @@ var (
 	ErrFingerprintMismatch = errors.New("server: entity fingerprint mismatch")
 	ErrValidation          = errors.New("server: validation failed")
 	ErrDuplicate           = errors.New("server: duplicate resource")
+	ErrTransactionRequired = errors.New("server: store does not support transactions")
 )

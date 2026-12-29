@@ -7,7 +7,7 @@
 | Entity v3 schema validation | Yes | Uses core | Uses core |
 | Generic CRUD over REST and MCP | Yes | Uses core | Uses core |
 | Dataset-scoped RBAC and PII redaction | Yes | Inherits | Inherits |
-| Transactional writes | Yes | Yes | Yes |
+| Transactional writes | Yes | Required | Required |
 | Idempotent intake | Yes | No | Uses core |
 | Snapshots and tombstones | Yes | Uses core | Uses core |
 | Sync conflict detection | Yes | Uses core | Uses core |

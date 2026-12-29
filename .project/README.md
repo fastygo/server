@@ -18,6 +18,7 @@ Architecture Decision Records (ADRs) and Service Level Objectives (SLOs) for `fa
 - [ADR-0012: CI and Cross-Repo Integration](./ADR-0012-ci-and-integration.md)
 - [ADR-0013: Sync Conflict Detection](./ADR-0013-sync-conflicts.md)
 - [ADR-0014: Monotonic Record Versions Across Deletes](./ADR-0014-monotonic-record-versions.md)
+- [ADR-0015: Required Transactions for Business Operations](./ADR-0015-required-transactions.md)
 - [SLO: Service Level Objectives & Verification Gates](./SLO.md)
 
 ## Non-Goals

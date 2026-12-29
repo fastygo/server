@@ -26,6 +26,7 @@
 - `migrate.Verify` compares queued job IDs, topics, payloads, and states instead of only the queue length.
 - `migrate.Verify` compares mutation bindings and tombstone versions.
 - Every store requires the current record version on update; PATCH without a version is rejected.
+- `CoreService.Atomic` fails closed with `ErrTransactionRequired` when the store has no `ports.Transactor`; intake retries recover on non-transactional adapters.
 
 ## Planned / Not Yet Implemented
 - Direct dependency on `go.laravel.com` runtime (standalone binary currently serves pure `net/http`; host apps mount via `pkg/mount`).

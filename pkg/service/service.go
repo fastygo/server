@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -124,11 +125,9 @@ func (s *CoreService) ModuleMCPTools() []ports.MCPToolSpec {
 func (s *CoreService) Jobs() ports.JobQueue { return s.jobs }
 
 // WithinTx executes fn inside a store transaction when the configured store implements ports.Transactor.
+// Multi-step business operations should use Atomic instead.
 func (s *CoreService) WithinTx(ctx context.Context, fn func(txCtx context.Context) error) error {
-	if tx, ok := s.records.(ports.Transactor); ok {
-		return tx.WithinTx(ctx, fn)
-	}
-	if tx, ok := s.datasets.(ports.Transactor); ok {
+	if tx := s.transactor(); tx != nil {
 		return tx.WithinTx(ctx, fn)
 	}
 	return fn(ctx)
@@ -472,8 +471,10 @@ func (s *CoreService) SubmitIntake(ctx context.Context, p domain.Principal, data
 	}
 	var out domain.Record
 	var duplicate bool
+	transactional := s.transactor() != nil
 	err = s.WithinTx(ctx, func(txCtx context.Context) error {
 		newRecID := newID("in")
+		resumed := false
 		if strings.TrimSpace(env.IdempotencyKey) != "" {
 			existingID, exists, err := s.records.RecordIdempotency(txCtx, datasetID, bindingName+":"+env.IdempotencyKey, newRecID)
 			if err != nil {
@@ -481,12 +482,16 @@ func (s *CoreService) SubmitIntake(ctx context.Context, p domain.Principal, data
 			}
 			if exists {
 				rec, err := s.records.GetRecord(txCtx, datasetID, b.Collection, existingID)
-				if err != nil {
+				if err == nil {
+					out = rec
+					duplicate = true
+					return nil
+				}
+				// Without a transaction a failed create leaves the key reserved; finish that write.
+				if transactional || !errors.Is(err, domain.ErrNotFound) {
 					return err
 				}
-				out = rec
-				duplicate = true
-				return nil
+				newRecID, resumed = existingID, true
 			}
 		}
 		rec, err := s.records.CreateRecord(txCtx, domain.Record{
@@ -495,6 +500,10 @@ func (s *CoreService) SubmitIntake(ctx context.Context, p domain.Principal, data
 			Collection: b.Collection,
 			Data:       env.Payload,
 		})
+		if resumed && errors.Is(err, domain.ErrDuplicate) {
+			rec, err = s.records.GetRecord(txCtx, datasetID, b.Collection, newRecID)
+			duplicate = true
+		}
 		if err != nil {
 			return err
 		}

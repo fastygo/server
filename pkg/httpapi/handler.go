@@ -338,6 +338,8 @@ func writeErr(w http.ResponseWriter, err error) {
 		code = http.StatusNotFound
 	case errors.Is(err, domain.ErrVersionConflict), errors.Is(err, domain.ErrFingerprintMismatch), errors.Is(err, domain.ErrDuplicate):
 		code = http.StatusConflict
+	case errors.Is(err, domain.ErrTransactionRequired):
+		code = http.StatusServiceUnavailable
 	case errors.Is(err, domain.ErrValidation):
 		code = http.StatusBadRequest
 	}

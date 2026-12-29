@@ -125,6 +125,11 @@ type Transactor interface {
 	WithinTx(ctx context.Context, fn func(txCtx context.Context) error) error
 }
 
+// Unwrapper lets a store adapter expose the store it wraps, so CoreService can find its Transactor.
+type Unwrapper interface {
+	Unwrap() Store
+}
+
 // Store is the composite persistence contract implemented by memory, sqlite, postgres, and mariadb drivers.
 type Store interface {
 	DatasetStore

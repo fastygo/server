@@ -54,7 +54,7 @@ flowchart TD
 1. Create the module with its profile and register it with `CoreService.RegisterModule`.
 2. Mount it on each dataset with `mount.MountModules` at startup. Mounting checks schema compatibility, creates indexes, and enables write guards.
 3. Mounts live in process memory, so every instance must mount on startup. Snapshot import bypasses guards.
-4. Modules change data inside `CoreService.WithinTx` and emit events with `CoreService.PublishEvent`.
+4. Modules change data inside `CoreService.Atomic`, which refuses to run without a transactional store, and emit events with `CoreService.PublishEvent`.
 
 ## Sync
 
