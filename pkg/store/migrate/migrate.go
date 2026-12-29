@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/ports"
@@ -290,10 +291,52 @@ func Verify(ctx context.Context, src, dst ports.Store, opts Options) (VerifyRepo
 		if src.Len() != dst.Len() {
 			return rep, fmt.Errorf("%w: job queue length mismatch (%d vs %d)", domain.ErrValidation, src.Len(), dst.Len())
 		}
+		if err := verifyJobs(ctx, src, dst); err != nil {
+			return rep, err
+		}
 		rep.Jobs = src.Len()
 	}
 
 	return rep, nil
+}
+
+func verifyJobs(ctx context.Context, src, dst ports.Store) error {
+	sl, okS := src.(jobLister)
+	dl, okD := dst.(jobLister)
+	if !okS || !okD {
+		return fmt.Errorf("%w: store cannot list jobs for verification", domain.ErrValidation)
+	}
+	sJobs, err := sl.ListJobs(ctx)
+	if err != nil {
+		return err
+	}
+	dJobs, err := dl.ListJobs(ctx)
+	if err != nil {
+		return err
+	}
+	if len(sJobs) != len(dJobs) {
+		return fmt.Errorf("%w: job queue length mismatch (%d vs %d)", domain.ErrValidation, len(sJobs), len(dJobs))
+	}
+	for i := range sJobs {
+		if !bytes.Equal(jobDigest(sJobs[i]), jobDigest(dJobs[i])) {
+			return fmt.Errorf("%w: job %d mismatch (src %q, dst %q)", domain.ErrValidation, i, sJobs[i].ID, dJobs[i].ID)
+		}
+	}
+	return nil
+}
+
+// jobDigest canonicalizes a job so drivers that reformat JSON or fill CreatedAt still match.
+func jobDigest(j domain.Job) []byte {
+	var payload any
+	if len(j.Payload) > 0 {
+		if err := json.Unmarshal(j.Payload, &payload); err != nil {
+			payload = string(j.Payload)
+		}
+	}
+	j.Payload, _ = json.Marshal(payload)
+	j.CreatedAt = time.Time{}
+	out, _ := json.Marshal(j)
+	return out
 }
 
 func computeDigest(data []byte) string {
