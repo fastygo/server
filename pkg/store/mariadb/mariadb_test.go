@@ -86,3 +86,26 @@ func TestMariaDBLiveContractSuite(t *testing.T) {
 		return st
 	})
 }
+
+func TestLiveConcurrency(t *testing.T) {
+	dsn := os.Getenv("FASTYGO_TEST_MARIADB_DSN")
+	if dsn == "" || os.Getenv("FASTYGO_TEST_ALLOW_TRUNCATE") != "1" {
+		t.Skip("set FASTYGO_TEST_MARIADB_DSN and FASTYGO_TEST_ALLOW_TRUNCATE=1 to run destructive live concurrency tests")
+	}
+	a, err := mariadb.Open(context.Background(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	for _, tbl := range []string{"fastygo_jobs", "fastygo_media_blobs", "fastygo_idempotency", "fastygo_tombstones", "fastygo_records", "fastygo_datasets", "fastygo_index_defs", "fastygo_index_entries", "fastygo_job_state"} {
+		if _, err := a.DB().Exec(`TRUNCATE TABLE ` + tbl); err != nil {
+			t.Fatalf("truncate %s: %v", tbl, err)
+		}
+	}
+	b, err := mariadb.Open(context.Background(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	storetest.RunConcurrencySuite(t, a, b)
+}

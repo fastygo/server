@@ -15,6 +15,7 @@
 - Dataset module mounts (`MountModule`) with schema compatibility checks and write guards against generic CRUD bypass.
 - Keyset pagination and filtered queries (`QueryRecords`, REST query parameters, MCP `records.query`) backed by record indexes.
 - Background job worker (`outbox.Worker`) with signed webhook delivery and dead-job administration.
+- Cross-handle concurrency suite (`storetest.RunConcurrencySuite`) for SQLite, PostgreSQL, and MariaDB; consistent snapshot export.
 
 ## Planned / Not Yet Implemented
 - Full dynamic OpenAPI generation covering module actions and intake bindings.

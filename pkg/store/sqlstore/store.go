@@ -496,6 +496,16 @@ func (s *Store) RecordIdempotency(ctx context.Context, datasetID, key, recordID 
 // --- SnapshotStore ---
 
 func (s *Store) ExportSnapshot(ctx context.Context, datasetID string, sinceRevision int64) (domain.Snapshot, error) {
+	var snap domain.Snapshot
+	err := s.WithinTx(ctx, func(ctx context.Context) error {
+		var err error
+		snap, err = s.exportSnapshot(ctx, datasetID, sinceRevision)
+		return err
+	})
+	return snap, err
+}
+
+func (s *Store) exportSnapshot(ctx context.Context, datasetID string, sinceRevision int64) (domain.Snapshot, error) {
 	ds, err := s.GetDataset(ctx, datasetID)
 	if err != nil {
 		return domain.Snapshot{}, err
