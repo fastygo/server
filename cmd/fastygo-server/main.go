@@ -39,6 +39,7 @@ func main() {
 	webhook := flag.String("webhook", os.Getenv("FASTYGO_SERVER_WEBHOOK_URL"), "URL that receives queued jobs")
 	topics := flag.String("webhook-topics", os.Getenv("FASTYGO_SERVER_WEBHOOK_TOPICS"), "Comma-separated job topics delivered to the webhook")
 	syncMode := flag.String("sync-mode", string(domain.SyncCausal), "Snapshot import mode: causal or mirror")
+	exports := flag.Int("max-snapshot-exports", 1, "Concurrent full snapshot exports; negative disables the limit")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -58,6 +59,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("auth config: %v", err)
 	}
+	cfg.MaxSnapshotExports = *exports
 	h := httpapi.NewHandler(svc, cfg)
 
 	workerDone := make(chan struct{})

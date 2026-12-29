@@ -25,6 +25,7 @@ Architecture Decision Records (ADRs) and Service Level Objectives (SLOs) for `fa
 - [ADR-0019: Startup Check for Module Mounts](./ADR-0019-mount-startup-check.md)
 - [ADR-0020: Causal Sync with Record Ancestry](./ADR-0020-causal-sync.md)
 - [ADR-0021: Local Change Cursor for Imports](./ADR-0021-local-change-cursor.md)
+- [ADR-0022: Limit Concurrent Full Snapshot Exports](./ADR-0022-snapshot-export-limit.md)
 - [SLO: Service Level Objectives & Verification Gates](./SLO.md)
 
 ## Non-Goals

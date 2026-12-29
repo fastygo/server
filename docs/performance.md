@@ -34,3 +34,16 @@ A cold PostgreSQL run on a freshly filled table reached only 246 req/s for filte
 | PostgreSQL | Unit | 644/s | 1,716/s |
 | MariaDB | Single write | 1,231/s | 4,951/s |
 | MariaDB | Unit | 547/s | 1,629/s |
+
+## Concurrent full snapshot exports
+
+`TestLoadSnapshotExports` runs 8 readers of single records for 5 seconds while 8 clients continuously request full snapshots of the same 10,000-record SQLite dataset.
+
+| Export limit | Reads req/s | Read p50 / p95 / p99 | Exports/s |
+| --- | ---: | --- | ---: |
+| No exports | 8,431 | 0.81 / 2.06 / 2.91 ms | 0 |
+| Unlimited | 11 | 567 / 1,705 / 2,000 ms | 24.3 |
+| 2 | 69 | 81.4 / 304.9 / 456.7 ms | 25.3 |
+| 1 (default) | 2,739 | 0.94 / 4.78 / 45.5 ms | 15.0 |
+
+`httpapi.Config.MaxSnapshotExports` and `-max-snapshot-exports` set the limit. Further full exports wait for a slot; delta exports are not limited.

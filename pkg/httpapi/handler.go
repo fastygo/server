@@ -19,6 +19,8 @@ type Config struct {
 	BearerGrants []domain.Grant // dataset grants for BearerToken; none means no access
 	Credentials  []Credential
 	OfflineMode  bool
+	// MaxSnapshotExports bounds concurrent full snapshot exports; zero uses 1 and a negative value disables the limit.
+	MaxSnapshotExports int
 }
 
 // Handler exposes CoreService over standard net/http (zero framework coupling).
@@ -28,6 +30,8 @@ type Handler struct {
 	creds []credential
 	mcp   *mcp.Handler
 	mux   *http.ServeMux
+
+	exports chan struct{}
 }
 
 func NewHandler(svc *service.CoreService, cfg Config) *Handler {
@@ -41,6 +45,7 @@ func NewHandler(svc *service.CoreService, cfg Config) *Handler {
 		creds: compileCredentials(cfg),
 		mux:   http.NewServeMux(),
 	}
+	h.exports = exportSlots(cfg.MaxSnapshotExports)
 	h.mcp = mcp.NewHandler(svc, func(r *http.Request) domain.Principal {
 		return h.resolveMCPPrincipal(r)
 	})
@@ -277,6 +282,14 @@ func (h *Handler) registerRoutes() {
 				return
 			}
 			since = v
+		}
+		if since == 0 {
+			release, ok := h.acquireExport(r.Context())
+			if !ok {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "snapshot export cancelled while queued"})
+				return
+			}
+			defer release()
 		}
 		snap, err := h.svc.ExportSnapshot(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), since)
 		if err != nil {

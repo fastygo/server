@@ -35,6 +35,7 @@
 - Causal sync (`domain.MergeRecord`, ADR-0020): record ancestry detects divergent branches at any version, merges edits of different fields, and records same-field and deletion conflicts. `SyncMirror` keeps version-only ordering.
 - Local change cursor (ADR-0021): applied imports of records and tombstones get the next local revision, so delta exports relay them.
 - Migration copies unresolved sync conflicts and record ancestry, and `migrate.Verify` compares both.
+- Full REST snapshot exports are limited to one at a time by default (`httpapi.Config.MaxSnapshotExports`, ADR-0022).
 
 ## Planned / Not Yet Implemented
 - Direct dependency on `go.laravel.com` runtime (standalone binary currently serves pure `net/http`; host apps mount via `pkg/mount`).
