@@ -71,10 +71,10 @@ func (s *Store) GetIndex(ctx context.Context, datasetID, collection, name string
 }
 
 func (s *Store) LookupIndex(ctx context.Context, datasetID, collection, name, key string) ([]domain.Record, error) {
-	return s.queryRecords(ctx, "SELECT "+recordCols+` FROM fastygo_index_entries e
-		JOIN fastygo_records r ON r.dataset_id = e.dataset_id AND r.collection = e.collection AND r.id = e.record_id
-		WHERE e.dataset_id = ? AND e.collection = ? AND e.name = ? AND e.idx_key = ?
-		ORDER BY r.id ASC`, datasetID, collection, name, key)
+	return s.queryRecords(ctx, "SELECT "+recordCols+` FROM fastygo_records r
+		WHERE r.dataset_id = ? AND r.collection = ? AND r.id IN (SELECT e.record_id FROM fastygo_index_entries e
+		WHERE e.dataset_id = ? AND e.collection = ? AND e.name = ? AND e.idx_key = ?)
+		ORDER BY r.id ASC`, datasetID, collection, datasetID, collection, name, key)
 }
 
 func (s *Store) queryRecords(ctx context.Context, query string, args ...any) ([]domain.Record, error) {
@@ -133,9 +133,22 @@ func (s *Store) insertEntry(ctx context.Context, spec domain.IndexSpec, rec doma
 }
 
 func (s *Store) dropEntries(ctx context.Context, datasetID, collection, id string) error {
-	_, err := s.conn(ctx).ExecContext(ctx, s.q("DELETE FROM fastygo_index_entries WHERE dataset_id = ? AND collection = ? AND record_id = ?"),
-		datasetID, collection, id)
-	return err
+	specs, err := s.indexes(ctx, datasetID, collection)
+	if err != nil {
+		return err
+	}
+	return s.dropSpecEntries(ctx, specs, datasetID, collection, id)
+}
+
+// dropSpecEntries addresses rows by their full primary key.
+func (s *Store) dropSpecEntries(ctx context.Context, specs []domain.IndexSpec, datasetID, collection, id string) error {
+	for _, spec := range specs {
+		if _, err := s.conn(ctx).ExecContext(ctx, s.q("DELETE FROM fastygo_index_entries WHERE dataset_id = ? AND collection = ? AND name = ? AND record_id = ?"),
+			datasetID, collection, spec.Name, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) reindex(ctx context.Context, rec domain.Record) error {
@@ -143,7 +156,7 @@ func (s *Store) reindex(ctx context.Context, rec domain.Record) error {
 	if err != nil || len(specs) == 0 {
 		return err
 	}
-	if err := s.dropEntries(ctx, rec.DatasetID, rec.Collection, rec.ID); err != nil {
+	if err := s.dropSpecEntries(ctx, specs, rec.DatasetID, rec.Collection, rec.ID); err != nil {
 		return err
 	}
 	for _, spec := range specs {
@@ -174,7 +187,7 @@ func (s *Store) reindexSnapshot(ctx context.Context, snap domain.Snapshot) error
 			continue
 		}
 		for _, id := range ids {
-			if err := s.dropEntries(ctx, snap.DatasetID, col, id); err != nil {
+			if err := s.dropSpecEntries(ctx, specs, snap.DatasetID, col, id); err != nil {
 				return err
 			}
 		}

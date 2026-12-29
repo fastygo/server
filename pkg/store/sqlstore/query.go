@@ -74,8 +74,6 @@ func (s *Store) binary(expr string) string {
 	switch s.dialect.Name() {
 	case "postgres":
 		return expr + ` COLLATE "C"`
-	case "mariadb":
-		return "BINARY " + expr
 	}
 	return expr
 }

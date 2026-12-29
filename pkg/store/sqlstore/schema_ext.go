@@ -44,6 +44,11 @@ func (s *Store) createExtensions(ctx context.Context) error {
 		"idx_fastygo_index_lookup", "dataset_id, collection, name, idx_key"); err != nil {
 		return err
 	}
+	if s.dialect.Name() == "postgres" {
+		if err := s.execAll(ctx, `CREATE INDEX IF NOT EXISTS idx_fastygo_records_page ON fastygo_records (dataset_id, collection, (id COLLATE "C"))`); err != nil {
+			return err
+		}
+	}
 	return s.createIndexed(ctx, "fastygo_job_state", `seq {int} PRIMARY KEY, attempts {int} NOT NULL,
 		available_at {int} NOT NULL, lease_token {id} NOT NULL, dead {int} NOT NULL,
 		last_error {text} NOT NULL, idem_hash {key} NULL, idem_key {text} NOT NULL, UNIQUE (idem_hash)`,
