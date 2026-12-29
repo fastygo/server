@@ -14,17 +14,20 @@ import (
 
 // Config configures the pure net/http handler.
 type Config struct {
-	BasePath    string
-	BearerToken string
-	OfflineMode bool
+	BasePath     string
+	BearerToken  string
+	BearerGrants []domain.Grant // dataset grants for BearerToken; none means no access
+	Credentials  []Credential
+	OfflineMode  bool
 }
 
 // Handler exposes CoreService over standard net/http (zero framework coupling).
 type Handler struct {
-	svc *service.CoreService
-	cfg Config
-	mcp *mcp.Handler
-	mux *http.ServeMux
+	svc   *service.CoreService
+	cfg   Config
+	creds []credential
+	mcp   *mcp.Handler
+	mux   *http.ServeMux
 }
 
 func NewHandler(svc *service.CoreService, cfg Config) *Handler {
@@ -33,9 +36,10 @@ func NewHandler(svc *service.CoreService, cfg Config) *Handler {
 	}
 	cfg.BasePath = strings.TrimRight(cfg.BasePath, "/")
 	h := &Handler{
-		svc: svc,
-		cfg: cfg,
-		mux: http.NewServeMux(),
+		svc:   svc,
+		cfg:   cfg,
+		creds: compileCredentials(cfg),
+		mux:   http.NewServeMux(),
 	}
 	h.mcp = mcp.NewHandler(svc, func(r *http.Request) domain.Principal {
 		return h.resolveMCPPrincipal(r)
@@ -46,33 +50,6 @@ func NewHandler(svc *service.CoreService, cfg Config) *Handler {
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.mux.ServeHTTP(w, r)
-}
-
-func (h *Handler) resolvePrincipal(r *http.Request) domain.Principal {
-	if h.cfg.OfflineMode {
-		return domain.OfflinePrincipal{}
-	}
-	if h.cfg.BearerToken == "" {
-		return nil
-	}
-	auth := strings.TrimSpace(r.Header.Get("Authorization"))
-	if auth == "Bearer "+h.cfg.BearerToken {
-		return domain.OfflinePrincipal{}
-	}
-	return nil
-}
-
-func (h *Handler) resolveMCPPrincipal(r *http.Request) domain.Principal {
-	if !h.cfg.OfflineMode {
-		if h.cfg.BearerToken == "" {
-			return nil
-		}
-		auth := strings.TrimSpace(r.Header.Get("Authorization"))
-		if auth != "Bearer "+h.cfg.BearerToken {
-			return nil
-		}
-	}
-	return domain.DefaultAgentPrincipal("mcp-agent")
 }
 
 func (h *Handler) registerRoutes() {
@@ -255,6 +232,10 @@ func (h *Handler) registerRoutes() {
 	h.mux.HandleFunc("POST "+bp+"/datasets/{dataset}/snapshot", func(w http.ResponseWriter, r *http.Request) {
 		var snap domain.Snapshot
 		if err := json.NewDecoder(r.Body).Decode(&snap); err != nil {
+			writeErr(w, domain.ErrValidation)
+			return
+		}
+		if snap.DatasetID != r.PathValue("dataset") {
 			writeErr(w, domain.ErrValidation)
 			return
 		}

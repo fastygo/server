@@ -207,11 +207,37 @@ func (m Model) ValidateRecord(collection string, data map[string]any, isPatch bo
 	return nil
 }
 
+// IsPII reports whether the field holds personal data.
+func (f Field) IsPII() bool { return f.PII || f.Type == "email" }
+
+// HasPII reports whether the collection or any of its fields is personal data.
+func (c Collection) HasPII() bool {
+	if c.PII {
+		return true
+	}
+	for _, f := range c.Fields {
+		if f.IsPII() {
+			return true
+		}
+	}
+	return false
+}
+
+// FieldByName looks up a field definition inside the Collection.
+func (c Collection) FieldByName(name string) (Field, bool) {
+	for _, f := range c.Fields {
+		if f.Name == name {
+			return f, true
+		}
+	}
+	return Field{}, false
+}
+
 // StripPII returns a copy of data with PII-marked fields removed.
 func (c Collection) StripPII(data map[string]any) map[string]any {
 	piiFields := make(map[string]bool)
 	for _, f := range c.Fields {
-		if f.PII || f.Type == "email" {
+		if f.IsPII() {
 			piiFields[f.Name] = true
 		}
 	}

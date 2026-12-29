@@ -28,8 +28,8 @@ bash scripts/push-gate.sh
 To run the live contract test suite against PostgreSQL or MariaDB:
 
 ```bash
-FASTYGO_POSTGRES_DSN="postgres://..." go test -race ./pkg/store/postgres
-FASTYGO_MARIADB_DSN="mariadb://user:pass@tcp(127.0.0.1:3306)/app" go test -race ./pkg/store/mariadb
+FASTYGO_TEST_ALLOW_TRUNCATE=1 FASTYGO_TEST_POSTGRES_DSN="postgres://..." go test -race ./pkg/store/postgres
+FASTYGO_TEST_ALLOW_TRUNCATE=1 FASTYGO_TEST_MARIADB_DSN="mariadb://user:pass@tcp(127.0.0.1:3306)/app_test" go test -race ./pkg/store/mariadb
 ```
 
 ## Quickstart
@@ -37,3 +37,12 @@ FASTYGO_MARIADB_DSN="mariadb://user:pass@tcp(127.0.0.1:3306)/app" go test -race 
 ```bash
 go run ./cmd/fastygo-server --listen 127.0.0.1:8080 --dsn sqlite://./fastygo.db --offline
 ```
+
+Online mode denies access unless credentials carry dataset grants:
+
+```bash
+go run ./cmd/fastygo-server --offline=false --credentials ./credentials.json
+```
+
+`credentials.json` is an array of `{"token", "id", "grants": [{"dataset", "role": "read|write|admin", "pii"}]}`.
+Alternatively set `FASTYGO_SERVER_BEARER_TOKEN` and `FASTYGO_SERVER_BEARER_GRANTS` (a JSON grants array).

@@ -9,9 +9,9 @@
 - Persisted `MutationBinding`s on `Dataset` and fingerprint-keyed schema cache in `CoreService` (multi-instance safe).
 - Fail-closed online auth on REST (`pkg/httpapi`) and MCP (`pkg/mcp`) when `OfflineMode: false` and `BearerToken == ""`.
 - SQL drivers: pure-Go SQLite (`modernc.org/sqlite`), PostgreSQL (`pgx/v5`), MariaDB (`go-sql-driver/mysql`) sharing `pkg/store/sqlstore`.
+- Dataset-scoped RBAC (`ScopedPrincipal`, read/write/admin grants) enforced in `CoreService`, REST, and MCP; PII redaction on writes and action results; `AllowedFields` enforced on intake.
 
 ## Planned / Not Yet Implemented
-- Dataset-scoped multi-tenant RBAC policies beyond capability flags.
 - Automatic background job worker loop / distributed queue locking (`FOR UPDATE SKIP LOCKED`) for concurrent multi-worker dequeue.
 - Full dynamic OpenAPI generation covering module actions and intake bindings.
 - Direct dependency on `go.laravel.com` runtime (standalone binary currently serves pure `net/http`; host apps mount via `pkg/mount`).

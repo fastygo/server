@@ -31,6 +31,7 @@ type CoreService struct {
 }
 
 type registeredAction struct {
+	module  string
 	cap     domain.Capability
 	handler ports.ActionHandler
 }
@@ -83,7 +84,7 @@ func (s *CoreService) RegisterModule(mod ports.Module) error {
 		if reqCap == "" {
 			reqCap = domain.CapActionsExecute
 		}
-		s.actions[full] = registeredAction{cap: reqCap, handler: handler}
+		s.actions[full] = registeredAction{module: mod.Name(), cap: reqCap, handler: handler}
 	}
 	s.modules[mod.Name()] = mod
 	return nil
@@ -133,7 +134,7 @@ func (s *CoreService) WithinTx(ctx context.Context, fn func(txCtx context.Contex
 
 // CreateDataset creates or updates a Dataset and optionally binds an Entity v3 model.
 func (s *CoreService) CreateDataset(ctx context.Context, p domain.Principal, ds domain.Dataset) (domain.Dataset, error) {
-	if err := requireCap(p, domain.CapSchemaWrite); err != nil {
+	if err := requireOn(p, ds.ID, domain.CapSchemaWrite); err != nil {
 		return domain.Dataset{}, err
 	}
 	if len(ds.EntityModel) > 0 {
@@ -160,11 +161,21 @@ func (s *CoreService) ListDatasets(ctx context.Context, p domain.Principal) ([]d
 	if err := requireCap(p, domain.CapSchemaRead); err != nil {
 		return nil, err
 	}
-	return s.datasets.ListDatasets(ctx)
+	all, err := s.datasets.ListDatasets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.Dataset, 0, len(all))
+	for _, ds := range all {
+		if domain.CanOn(p, ds.ID, domain.CapSchemaRead) {
+			out = append(out, ds)
+		}
+	}
+	return out, nil
 }
 
 func (s *CoreService) SetDatasetSchema(ctx context.Context, p domain.Principal, datasetID string, rawModel json.RawMessage) (domain.Dataset, error) {
-	if err := requireCap(p, domain.CapSchemaWrite); err != nil {
+	if err := requireOn(p, datasetID, domain.CapSchemaWrite); err != nil {
 		return domain.Dataset{}, err
 	}
 	var result domain.Dataset
@@ -222,7 +233,7 @@ func (s *CoreService) getModel(ctx context.Context, datasetID string) (entity.Mo
 
 // RegisterMutationBinding declares and persists a schema-validated intake endpoint on a dataset.
 func (s *CoreService) RegisterMutationBinding(ctx context.Context, p domain.Principal, datasetID string, b domain.MutationBinding) error {
-	if err := requireCap(p, domain.CapSchemaWrite); err != nil {
+	if err := requireOn(p, datasetID, domain.CapSchemaWrite); err != nil {
 		return err
 	}
 	if err := b.Validate(); err != nil {
@@ -232,8 +243,14 @@ func (s *CoreService) RegisterMutationBinding(ctx context.Context, p domain.Prin
 	if err != nil {
 		return err
 	}
-	if _, ok := model.CollectionByName(b.Collection); !ok {
+	col, ok := model.CollectionByName(b.Collection)
+	if !ok {
 		return fmt.Errorf("%w: binding references unknown collection %q", domain.ErrValidation, b.Collection)
+	}
+	for _, f := range b.AllowedFields {
+		if _, ok := col.FieldByName(f); !ok {
+			return fmt.Errorf("%w: binding allows unknown field %q", domain.ErrValidation, f)
+		}
 	}
 	return s.WithinTx(ctx, func(txCtx context.Context) error {
 		ds, err := s.datasets.GetDataset(txCtx, datasetID)
@@ -249,7 +266,7 @@ func (s *CoreService) RegisterMutationBinding(ctx context.Context, p domain.Prin
 }
 
 func (s *CoreService) ListRecords(ctx context.Context, p domain.Principal, datasetID, collection string) ([]domain.Record, error) {
-	if err := requireCap(p, domain.CapRecordsRead); err != nil {
+	if err := requireOn(p, datasetID, domain.CapRecordsRead); err != nil {
 		return nil, err
 	}
 	model, err := s.getModel(ctx, datasetID)
@@ -260,14 +277,14 @@ func (s *CoreService) ListRecords(ctx context.Context, p domain.Principal, datas
 	if !ok {
 		return nil, fmt.Errorf("%w: unknown collection %q", domain.ErrNotFound, collection)
 	}
-	if col.PII && !p.Has(domain.CapPIIRead) {
+	if col.PII && !canPII(ctx, p, datasetID) {
 		return nil, fmt.Errorf("%w: collection %q requires %s", domain.ErrForbidden, collection, domain.CapPIIRead)
 	}
 	rows, err := s.records.ListRecords(ctx, datasetID, collection)
 	if err != nil {
 		return nil, err
 	}
-	if !p.Has(domain.CapPIIRead) {
+	if !canPII(ctx, p, datasetID) {
 		for i := range rows {
 			rows[i].Data = col.StripPII(rows[i].Data)
 		}
@@ -276,7 +293,7 @@ func (s *CoreService) ListRecords(ctx context.Context, p domain.Principal, datas
 }
 
 func (s *CoreService) GetRecord(ctx context.Context, p domain.Principal, datasetID, collection, id string) (domain.Record, error) {
-	if err := requireCap(p, domain.CapRecordsRead); err != nil {
+	if err := requireOn(p, datasetID, domain.CapRecordsRead); err != nil {
 		return domain.Record{}, err
 	}
 	model, err := s.getModel(ctx, datasetID)
@@ -287,21 +304,21 @@ func (s *CoreService) GetRecord(ctx context.Context, p domain.Principal, dataset
 	if !ok {
 		return domain.Record{}, fmt.Errorf("%w: unknown collection %q", domain.ErrNotFound, collection)
 	}
-	if col.PII && !p.Has(domain.CapPIIRead) {
+	if col.PII && !canPII(ctx, p, datasetID) {
 		return domain.Record{}, fmt.Errorf("%w: collection %q requires %s", domain.ErrForbidden, collection, domain.CapPIIRead)
 	}
 	rec, err := s.records.GetRecord(ctx, datasetID, collection, id)
 	if err != nil {
 		return domain.Record{}, err
 	}
-	if !p.Has(domain.CapPIIRead) {
+	if !canPII(ctx, p, datasetID) {
 		rec.Data = col.StripPII(rec.Data)
 	}
 	return rec, nil
 }
 
 func (s *CoreService) CreateRecord(ctx context.Context, p domain.Principal, datasetID, collection, id string, data map[string]any) (domain.Record, error) {
-	if err := requireCap(p, domain.CapRecordsWrite); err != nil {
+	if err := requireOn(p, datasetID, domain.CapRecordsWrite); err != nil {
 		return domain.Record{}, err
 	}
 	model, err := s.getModel(ctx, datasetID)
@@ -311,19 +328,27 @@ func (s *CoreService) CreateRecord(ctx context.Context, p domain.Principal, data
 	if err := model.ValidateRecord(collection, data, false); err != nil {
 		return domain.Record{}, err
 	}
+	col, _ := model.CollectionByName(collection)
+	if err := checkPIIWrite(ctx, p, datasetID, col, data); err != nil {
+		return domain.Record{}, err
+	}
 	if strings.TrimSpace(id) == "" {
 		id = newID("rec")
 	}
-	return s.records.CreateRecord(ctx, domain.Record{
+	rec, err := s.records.CreateRecord(ctx, domain.Record{
 		ID:         id,
 		DatasetID:  datasetID,
 		Collection: collection,
 		Data:       data,
 	})
+	if err != nil {
+		return domain.Record{}, err
+	}
+	return visible(ctx, p, col, rec), nil
 }
 
 func (s *CoreService) PatchRecord(ctx context.Context, p domain.Principal, datasetID, collection, id string, patch map[string]any, expectedVersion int64) (domain.Record, error) {
-	if err := requireCap(p, domain.CapRecordsWrite); err != nil {
+	if err := requireOn(p, datasetID, domain.CapRecordsWrite); err != nil {
 		return domain.Record{}, err
 	}
 	model, err := s.getModel(ctx, datasetID)
@@ -331,6 +356,10 @@ func (s *CoreService) PatchRecord(ctx context.Context, p domain.Principal, datas
 		return domain.Record{}, err
 	}
 	if err := model.ValidateRecord(collection, patch, true); err != nil {
+		return domain.Record{}, err
+	}
+	col, _ := model.CollectionByName(collection)
+	if err := checkPIIWrite(ctx, p, datasetID, col, patch); err != nil {
 		return domain.Record{}, err
 	}
 	existing, err := s.records.GetRecord(ctx, datasetID, collection, id)
@@ -345,11 +374,26 @@ func (s *CoreService) PatchRecord(ctx context.Context, p domain.Principal, datas
 		merged[k] = v
 	}
 	existing.Data = merged
-	return s.records.UpdateRecord(ctx, existing, expectedVersion)
+	rec, err := s.records.UpdateRecord(ctx, existing, expectedVersion)
+	if err != nil {
+		return domain.Record{}, err
+	}
+	return visible(ctx, p, col, rec), nil
 }
 
 func (s *CoreService) DeleteRecord(ctx context.Context, p domain.Principal, datasetID, collection, id string) (domain.Tombstone, error) {
-	if err := requireCap(p, domain.CapRecordsWrite); err != nil {
+	if err := requireOn(p, datasetID, domain.CapRecordsWrite); err != nil {
+		return domain.Tombstone{}, err
+	}
+	model, err := s.getModel(ctx, datasetID)
+	if err != nil {
+		return domain.Tombstone{}, err
+	}
+	col, ok := model.CollectionByName(collection)
+	if !ok {
+		return domain.Tombstone{}, fmt.Errorf("%w: unknown collection %q", domain.ErrNotFound, collection)
+	}
+	if err := checkPIIWrite(ctx, p, datasetID, col, nil); err != nil {
 		return domain.Tombstone{}, err
 	}
 	return s.records.DeleteRecord(ctx, datasetID, collection, id)
@@ -357,7 +401,7 @@ func (s *CoreService) DeleteRecord(ctx context.Context, p domain.Principal, data
 
 // SubmitIntake processes Mode B cross-dataset MutationBinding / IntakeEnvelope submissions idempotently.
 func (s *CoreService) SubmitIntake(ctx context.Context, p domain.Principal, datasetID, bindingName string, env domain.IntakeEnvelope) (domain.Record, bool, error) {
-	if err := requireCap(p, domain.CapMutationIntake); err != nil {
+	if err := requireOn(p, datasetID, domain.CapMutationIntake); err != nil {
 		return domain.Record{}, false, err
 	}
 	if err := env.Validate(); err != nil {
@@ -376,6 +420,17 @@ func (s *CoreService) SubmitIntake(ctx context.Context, p domain.Principal, data
 			return domain.Record{}, false, fmt.Errorf("%w: honeypot rejected", domain.ErrValidation)
 		}
 		delete(env.Payload, b.HoneypotField)
+	}
+	if len(b.AllowedFields) > 0 {
+		allowed := make(map[string]bool, len(b.AllowedFields))
+		for _, f := range b.AllowedFields {
+			allowed[f] = true
+		}
+		for k := range env.Payload {
+			if !allowed[k] {
+				return domain.Record{}, false, fmt.Errorf("%w: field %q is not allowed by binding %q", domain.ErrValidation, k, bindingName)
+			}
+		}
 	}
 	model, err := s.getModel(ctx, datasetID)
 	if err != nil {
@@ -415,7 +470,11 @@ func (s *CoreService) SubmitIntake(ctx context.Context, p domain.Principal, data
 		out = rec
 		return nil
 	})
-	return out, duplicate, err
+	if err != nil {
+		return domain.Record{}, false, err
+	}
+	col, _ := model.CollectionByName(b.Collection)
+	return visible(ctx, p, col, out), duplicate, nil
 }
 
 // ExecuteAction dispatches a registered Module non-CRUD action with capability enforcement.
@@ -426,26 +485,44 @@ func (s *CoreService) ExecuteAction(ctx context.Context, p domain.Principal, dat
 	if !ok {
 		return nil, fmt.Errorf("%w: unknown action %q", domain.ErrNotFound, fullAction)
 	}
-	if err := requireCap(p, act.cap); err != nil {
+	if err := requireOn(p, datasetID, act.cap); err != nil {
 		return nil, err
 	}
-	return act.handler(ctx, ports.ActionRequest{
+	// Mutating actions work on complete records so business rules stay correct;
+	// their results are redacted for callers without pii.read.
+	internal := act.cap == domain.CapRecordsWrite && !domain.CanOn(p, datasetID, domain.CapPIIRead)
+	scoped := context.WithValue(ctx, actionScopeKey{}, actionScope{module: act.module, datasetID: datasetID, internal: internal})
+	out, err := act.handler(scoped, ports.ActionRequest{
 		DatasetID: datasetID,
 		Action:    fullAction,
 		Principal: p,
 		Input:     input,
 	})
+	if err != nil || !internal {
+		return out, err
+	}
+	model, err := s.getModel(ctx, datasetID)
+	if err != nil {
+		return nil, err
+	}
+	return redactResult(model, out), nil
 }
 
 func (s *CoreService) ExportSnapshot(ctx context.Context, p domain.Principal, datasetID string, sinceRevision int64) (domain.Snapshot, error) {
-	if err := requireCap(p, domain.CapSnapshotRead); err != nil {
+	if err := requireOn(p, datasetID, domain.CapSnapshotRead); err != nil {
+		return domain.Snapshot{}, err
+	}
+	if err := s.checkSnapshotPII(ctx, p, datasetID); err != nil {
 		return domain.Snapshot{}, err
 	}
 	return s.snapshots.ExportSnapshot(ctx, datasetID, sinceRevision)
 }
 
 func (s *CoreService) ApplySnapshot(ctx context.Context, p domain.Principal, snap domain.Snapshot) error {
-	if err := requireCap(p, domain.CapSnapshotWrite); err != nil {
+	if err := requireOn(p, snap.DatasetID, domain.CapSnapshotWrite); err != nil {
+		return err
+	}
+	if err := s.checkSnapshotPII(ctx, p, snap.DatasetID); err != nil {
 		return err
 	}
 	return s.snapshots.ApplySnapshot(ctx, snap)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/httpapi"
 	"github.com/fastygo/server/pkg/service"
 	"github.com/fastygo/server/pkg/store/factory"
@@ -30,6 +32,7 @@ func main() {
 	basePath := flag.String("base-path", "/api/v1", "REST API base path")
 	dsn := flag.String("dsn", os.Getenv("FASTYGO_SERVER_DSN"), "Store DSN (memory://, sqlite://..., postgres://..., mariadb://...)")
 	offline := flag.Bool("offline", true, "Run in local single-user offline mode")
+	credsFile := flag.String("credentials", os.Getenv("FASTYGO_SERVER_CREDENTIALS"), "JSON file with bearer credentials and dataset grants")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -42,11 +45,11 @@ func main() {
 	defer st.Close()
 
 	svc := service.NewCoreService(st, st, st, st, st)
-	h := httpapi.NewHandler(svc, httpapi.Config{
-		BasePath:    *basePath,
-		BearerToken: os.Getenv("FASTYGO_SERVER_BEARER_TOKEN"),
-		OfflineMode: *offline,
-	})
+	cfg, err := authConfig(*basePath, *offline, os.Getenv("FASTYGO_SERVER_BEARER_TOKEN"), os.Getenv("FASTYGO_SERVER_BEARER_GRANTS"), *credsFile)
+	if err != nil {
+		log.Fatalf("auth config: %v", err)
+	}
+	h := httpapi.NewHandler(svc, cfg)
 
 	srv := &http.Server{
 		Addr:              *listen,
@@ -65,6 +68,31 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(shutdownCtx)
+}
+
+func authConfig(basePath string, offline bool, token, grants, credsFile string) (httpapi.Config, error) {
+	cfg := httpapi.Config{BasePath: basePath, BearerToken: token, OfflineMode: offline}
+	if grants != "" {
+		if err := json.Unmarshal([]byte(grants), &cfg.BearerGrants); err != nil {
+			return cfg, fmt.Errorf("invalid FASTYGO_SERVER_BEARER_GRANTS")
+		}
+		if _, err := domain.NewScopedPrincipal("bearer", cfg.BearerGrants...); err != nil {
+			return cfg, err
+		}
+	}
+	if credsFile != "" {
+		raw, err := os.ReadFile(credsFile)
+		if err != nil {
+			return cfg, err
+		}
+		if cfg.Credentials, err = httpapi.ParseCredentials(raw); err != nil {
+			return cfg, err
+		}
+	}
+	if !offline && len(cfg.Credentials) == 0 && (token == "" || len(cfg.BearerGrants) == 0) {
+		return cfg, fmt.Errorf("online mode requires credentials or FASTYGO_SERVER_BEARER_TOKEN with FASTYGO_SERVER_BEARER_GRANTS")
+	}
+	return cfg, nil
 }
 
 func runMigrate(ctx context.Context, args []string, out io.Writer) error {

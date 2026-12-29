@@ -18,8 +18,9 @@ func TestHTTPHandlerFrameworkIsolatedEndToEnd(t *testing.T) {
 	st := memory.NewStore()
 	svc := service.NewCoreService(st, st, st, st, st)
 	h := httpapi.NewHandler(svc, httpapi.Config{
-		BasePath:    "/api/v1",
-		BearerToken: "secret-tok",
+		BasePath:     "/api/v1",
+		BearerToken:  "secret-tok",
+		BearerGrants: []domain.Grant{{Dataset: domain.AllDatasets, Role: domain.RoleAdmin, PII: true}},
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/datasets", nil)

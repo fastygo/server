@@ -7,10 +7,11 @@ Architecture Decision Records (ADRs) and Service Level Objectives (SLOs) for `fa
 - [ADR-0001: Agnostic Server Core & Deployment Topologies](./ADR-0001-agnostic-server-core.md)
 - [ADR-0002: Entity v3 Runtime, Datasets, Snapshots & Mutation Intake](./ADR-0002-entity-v3-datasets-and-sync.md)
 - [ADR-0003: Unified API, MCP Surface & Capability Governance](./ADR-0003-api-mcp-and-capabilities.md)
+- [ADR-0004: SQL Storage, Dialect Contracts & Cross-Driver Migration](./ADR-0004-sql-storage-and-migration.md)
+- [ADR-0005: Dataset-Scoped RBAC](./ADR-0005-dataset-rbac.md)
 - [SLO: Service Level Objectives & Verification Gates](./SLO.md)
 
 ## Non-Goals
 
 - No UI, HTML templates, CSS, frontend bundles, or client-specific localization.
 - No hardcoded domain collections (`posts`, `leads`, `orders`, etc.) or site-specific routes in the core package.
-- [ADR-0004: SQL Storage, Dialect Contracts & Cross-Driver Migration](./ADR-0004-sql-storage-and-migration.md)

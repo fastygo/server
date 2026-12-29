@@ -143,7 +143,23 @@ func (h *Handler) callTool(ctx context.Context, p domain.Principal, name string,
 			Input     json.RawMessage `json:"input"`
 		}
 		_ = json.Unmarshal(args, &in)
-		out, err := h.svc.ExecuteAction(ctx, p, in.DatasetID, name, in.Input)
+		action := ""
+		for _, mt := range h.svc.ModuleMCPTools() {
+			if mt.Name == name {
+				action = mt.Action
+				if action == "" {
+					action = mt.Name
+				}
+				if mt.RequiredCap != "" && !domain.CanOn(p, in.DatasetID, mt.RequiredCap) {
+					return nil, &rpcError{Code: -32000, Message: domain.ErrForbidden.Error()}
+				}
+				break
+			}
+		}
+		if action == "" {
+			return nil, &rpcError{Code: -32602, Message: "unknown tool"}
+		}
+		out, err := h.svc.ExecuteAction(ctx, p, in.DatasetID, action, in.Input)
 		if err != nil {
 			return nil, &rpcError{Code: -32000, Message: err.Error()}
 		}
