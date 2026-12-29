@@ -18,6 +18,7 @@
 - Cross-handle concurrency suite (`storetest.RunConcurrencySuite`) for SQLite, PostgreSQL, and MariaDB; consistent snapshot export.
 - Opt-in 100,000 record load test (`FASTYGO_LOAD_TEST=1 go test -run TestLoad100k -v ./pkg/store/factory`).
 - Contract tests with golden fixtures for Entity v3, REST, OpenAPI, and MCP (`pkg/contract`).
+- Shared architecture map (`docs/architecture.md`) and capability matrix (`docs/capabilities.md`).
 
 ## Planned / Not Yet Implemented
 - Direct dependency on `go.laravel.com` runtime (standalone binary currently serves pure `net/http`; host apps mount via `pkg/mount`).

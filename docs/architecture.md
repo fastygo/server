@@ -1,0 +1,63 @@
+# fastygo Architecture
+
+`fastygo/server` is the shared core. `fastygo/cms` and `fastygo/crm` are domain packs that depend on the core and never on each other. A host application wires them together.
+
+```mermaid
+flowchart TD
+  Host[Host application] --> Mount[pkg/mount]
+  Mount --> REST[pkg/httpapi]
+  REST --> MCP[pkg/mcp]
+  REST --> Core[pkg/service CoreService]
+  MCP --> Core
+  CMS[fastygo/cms] --> Core
+  CRM[fastygo/crm] --> Core
+  Core --> Entity[pkg/entity]
+  Core --> Ports[pkg/ports]
+  Store[pkg/store/*] -. implements .-> Ports
+  Outbox[pkg/outbox] --> Ports
+  Ports --> Domain[pkg/domain]
+```
+
+## Repositories
+
+| Repository | Responsibility | Configuration |
+| --- | --- | --- |
+| `fastygo/server` | Datasets, records, schema validation, authorization, transactions, indexes, snapshots, intake, jobs, REST and MCP | Entity v3 model per dataset |
+| `fastygo/cms` | Content lifecycle, revisions, rollback, slugs, redirects, navigation | `cms.ContentProfile` |
+| `fastygo/crm` | Intake promotion, deduplication, pipelines, stage transitions, timeline, stale scans | `crm.WorkflowProfile` and `crm.Pipeline` |
+
+## Core layers
+
+| Package | Role |
+| --- | --- |
+| `pkg/domain` | Value types, errors, principals, grants, index and query specifications |
+| `pkg/ports` | Interfaces for storage, queues, and modules |
+| `pkg/entity` | Entity v3 projection, validation, PII stripping, fingerprint, requirements |
+| `pkg/service` | `CoreService`: authorization, validation, guards, transactions, module dispatch |
+| `pkg/store` | Memory, SQLite, PostgreSQL, and MariaDB stores; migration; shared store suites |
+| `pkg/outbox` | Leased dispatcher, background worker, signed webhooks |
+| `pkg/httpapi`, `pkg/mcp` | Transports that authenticate and call `CoreService` |
+| `pkg/mount` | Attaches the handler to a host router and mounts modules on datasets |
+| `pkg/contract` | Golden contract tests for Entity v3, REST, OpenAPI, and MCP |
+
+## Write path
+
+1. The transport resolves a principal from the bearer credential.
+2. `CoreService` checks the capability on the target dataset.
+3. The record is validated against the cached Entity v3 model.
+4. Generic writes pass the write guards of every module mounted on that dataset.
+5. Records, index entries, idempotency keys, and outbox jobs commit in one `WithinTx`.
+6. `outbox.Worker` later delivers jobs at least once.
+
+## Module integration
+
+1. Create the module with its profile and register it with `CoreService.RegisterModule`.
+2. Mount it on each dataset with `mount.MountModules` at startup. Mounting checks schema compatibility, creates indexes, and enables write guards.
+3. Mounts live in process memory, so every instance must mount on startup. Snapshot import bypasses guards.
+4. Modules change data inside `CoreService.WithinTx` and emit events with `CoreService.PublishEvent`.
+
+## Storage
+
+SQL drivers share `pkg/store/sqlstore`. Writers are serialized by a transaction lock row. PostgreSQL and MariaDB support several processes on one database. MariaDB record IDs are case-insensitive and limited to 63 characters.
+
+See [capabilities](capabilities.md) for supported features and permissions.

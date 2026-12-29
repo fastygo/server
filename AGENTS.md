@@ -17,6 +17,10 @@
 - `pkg/store/{memory,sqlstore,sqlite,postgres,mariadb,factory,migrate}`: Persistence drivers and `migrate.Copy` / `migrate.Verify`.
 - `pkg/httpapi` & `pkg/mcp`: `net/http` REST and JSON-RPC MCP transports (fail-closed in online mode when `BearerToken` is unset).
 - `pkg/mount`: Framework mount adapter for host applications.
+- `pkg/outbox`: Leased outbox dispatcher, background worker, and webhooks.
+- `pkg/contract`: Golden contract tests for Entity v3, REST, OpenAPI, and MCP.
+
+See [docs/architecture.md](docs/architecture.md) and [docs/capabilities.md](docs/capabilities.md).
 
 ## Current Status
 See `IMPLEMENTATION_STATUS.md` for what is implemented, verified, and planned.
