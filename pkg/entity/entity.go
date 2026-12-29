@@ -187,6 +187,8 @@ func (m Model) ValidateRecord(collection string, data map[string]any, isPatch bo
 			if !matched {
 				return fmt.Errorf("%w: invalid enum value %q for %q", domain.ErrValidation, sv, k)
 			}
+		} else if err := validateFieldType(k, f.Type, v); err != nil {
+			return err
 		}
 	}
 	if !isPatch {
@@ -221,4 +223,44 @@ func (c Collection) StripPII(data map[string]any) map[string]any {
 		out[k] = v
 	}
 	return out
+}
+
+func validateFieldType(name, fieldType string, val any) error {
+	switch fieldType {
+	case "string", "text", "email", "url", "ulid", "date", "datetime", "timestamp", "relation":
+		if _, ok := val.(string); !ok {
+			return fmt.Errorf("%w: field %q expects %s, got %T", domain.ErrValidation, name, fieldType, val)
+		}
+	case "boolean":
+		if _, ok := val.(bool); !ok {
+			return fmt.Errorf("%w: field %q expects boolean, got %T", domain.ErrValidation, name, val)
+		}
+	case "integer":
+		switch n := val.(type) {
+		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+			return nil
+		case float64:
+			if n != float64(int64(n)) {
+				return fmt.Errorf("%w: field %q expects integer, got %v", domain.ErrValidation, name, val)
+			}
+			return nil
+		case json.Number:
+			if _, err := n.Int64(); err != nil {
+				return fmt.Errorf("%w: field %q expects integer, got %v", domain.ErrValidation, name, val)
+			}
+			return nil
+		default:
+			return fmt.Errorf("%w: field %q expects integer, got %T", domain.ErrValidation, name, val)
+		}
+	case "number":
+		switch val.(type) {
+		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64, json.Number:
+			return nil
+		default:
+			return fmt.Errorf("%w: field %q expects number, got %T", domain.ErrValidation, name, val)
+		}
+	case "json":
+		return nil
+	}
+	return nil
 }

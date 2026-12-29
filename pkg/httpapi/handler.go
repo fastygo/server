@@ -49,8 +49,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) resolvePrincipal(r *http.Request) domain.Principal {
-	if h.cfg.OfflineMode || h.cfg.BearerToken == "" {
+	if h.cfg.OfflineMode {
 		return domain.OfflinePrincipal{}
+	}
+	if h.cfg.BearerToken == "" {
+		return nil
 	}
 	auth := strings.TrimSpace(r.Header.Get("Authorization"))
 	if auth == "Bearer "+h.cfg.BearerToken {
@@ -60,7 +63,10 @@ func (h *Handler) resolvePrincipal(r *http.Request) domain.Principal {
 }
 
 func (h *Handler) resolveMCPPrincipal(r *http.Request) domain.Principal {
-	if h.cfg.BearerToken != "" && !h.cfg.OfflineMode {
+	if !h.cfg.OfflineMode {
+		if h.cfg.BearerToken == "" {
+			return nil
+		}
 		auth := strings.TrimSpace(r.Header.Get("Authorization"))
 		if auth != "Bearer "+h.cfg.BearerToken {
 			return nil

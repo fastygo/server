@@ -24,6 +24,7 @@ func (Dialect) DDL() []string {
 			name TEXT NOT NULL,
 			entity_model TEXT NOT NULL DEFAULT '',
 			entity_fingerprint TEXT NOT NULL DEFAULT '',
+			bindings_json TEXT NOT NULL DEFAULT '{}',
 			revision INTEGER NOT NULL DEFAULT 0,
 			created_at TEXT NOT NULL,
 			updated_at TEXT NOT NULL
@@ -72,12 +73,13 @@ func (Dialect) DDL() []string {
 }
 
 func (Dialect) UpsertDatasetSQL() string {
-	return `INSERT INTO fastygo_datasets (id, name, entity_model, entity_fingerprint, revision, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
+	return `INSERT INTO fastygo_datasets (id, name, entity_model, entity_fingerprint, bindings_json, revision, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			name = excluded.name,
 			entity_model = excluded.entity_model,
 			entity_fingerprint = excluded.entity_fingerprint,
+			bindings_json = excluded.bindings_json,
 			revision = excluded.revision,
 			updated_at = excluded.updated_at`
 }

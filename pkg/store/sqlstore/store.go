@@ -16,7 +16,18 @@ import (
 
 const timeLayout = time.RFC3339Nano
 
-var _ ports.Store = (*Store)(nil)
+var (
+	_ ports.Store      = (*Store)(nil)
+	_ ports.Transactor = (*Store)(nil)
+)
+
+type txKey struct{}
+
+type sqlExecer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
 
 // Store implements all fastygo/server persistence ports over standard database/sql + Dialect.
 type Store struct {
@@ -45,11 +56,95 @@ func (s *Store) DB() *sql.DB { return s.db }
 // Close closes the underlying *sql.DB pool.
 func (s *Store) Close() error { return s.db.Close() }
 
+// WithinTx executes fn inside a single SQL transaction, reusing an active transaction in ctx when nested.
+func (s *Store) WithinTx(ctx context.Context, fn func(txCtx context.Context) error) error {
+	if existing, ok := ctx.Value(txKey{}).(*sql.Tx); ok && existing != nil {
+		return fn(ctx)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// Serialize writers across processes before reading state used by business actions.
+	lock := ""
+	switch s.dialect.Name() {
+	case "sqlite":
+		lock = "UPDATE fastygo_transaction_lock SET id = id WHERE id = 1"
+		if _, err = tx.ExecContext(ctx, lock); err != nil {
+			return err
+		}
+	case "postgres", "mariadb":
+		var id int
+		if err = tx.QueryRowContext(ctx, "SELECT id FROM fastygo_transaction_lock WHERE id = 1 FOR UPDATE").Scan(&id); err != nil {
+			return err
+		}
+	}
+	if err := fn(context.WithValue(ctx, txKey{}, tx)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) conn(ctx context.Context) sqlExecer {
+	if tx, ok := ctx.Value(txKey{}).(*sql.Tx); ok && tx != nil {
+		return tx
+	}
+	return s.db
+}
+
 // Migrate runs the dialect DDL statements idempotently.
 func (s *Store) Migrate(ctx context.Context) error {
 	for i, stmt := range s.dialect.DDL() {
 		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("sqlstore(%s) migrate step %d: %w", s.dialect.Name(), i+1, err)
+		}
+	}
+	return s.upgradeSchema(ctx)
+}
+
+func (s *Store) upgradeSchema(ctx context.Context) error {
+	rows, err := s.db.QueryContext(ctx, "SELECT bindings_json FROM fastygo_datasets WHERE 1 = 0")
+	if err != nil {
+		column := "TEXT NOT NULL DEFAULT '{}'"
+		switch s.dialect.Name() {
+		case "postgres":
+			_, err = s.db.ExecContext(ctx, "ALTER TABLE fastygo_datasets ADD COLUMN IF NOT EXISTS bindings_json "+column)
+		case "mariadb":
+			_, err = s.db.ExecContext(ctx, "ALTER TABLE fastygo_datasets ADD COLUMN bindings_json LONGTEXT NULL")
+			if err == nil {
+				_, err = s.db.ExecContext(ctx, "UPDATE fastygo_datasets SET bindings_json = '{}' WHERE bindings_json IS NULL")
+			}
+			if err == nil {
+				_, err = s.db.ExecContext(ctx, "ALTER TABLE fastygo_datasets MODIFY bindings_json LONGTEXT NOT NULL")
+			}
+		default:
+			_, err = s.db.ExecContext(ctx, "ALTER TABLE fastygo_datasets ADD COLUMN bindings_json "+column)
+		}
+		if err != nil {
+			// Another instance may have completed the same upgrade concurrently.
+			check, checkErr := s.db.QueryContext(ctx, "SELECT bindings_json FROM fastygo_datasets WHERE 1 = 0")
+			if checkErr != nil {
+				return fmt.Errorf("sqlstore(%s) upgrade bindings: %w", s.dialect.Name(), err)
+			}
+			check.Close()
+		}
+	} else {
+		rows.Close()
+	}
+
+	createLock := "CREATE TABLE IF NOT EXISTS fastygo_transaction_lock (id INTEGER PRIMARY KEY)"
+	insertLock := "INSERT OR IGNORE INTO fastygo_transaction_lock (id) VALUES (1)"
+	switch s.dialect.Name() {
+	case "postgres":
+		insertLock = "INSERT INTO fastygo_transaction_lock (id) VALUES (1) ON CONFLICT DO NOTHING"
+	case "mariadb":
+		createLock += " ENGINE=InnoDB"
+		insertLock = "INSERT IGNORE INTO fastygo_transaction_lock (id) VALUES (1)"
+	}
+	for _, stmt := range []string{createLock, insertLock} {
+		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("sqlstore(%s) transaction lock: %w", s.dialect.Name(), err)
 		}
 	}
 	return nil
@@ -74,11 +169,33 @@ func parseTime(raw string) time.Time {
 	return t.UTC()
 }
 
+func marshalBindings(b map[string]domain.MutationBinding) (string, error) {
+	if len(b) == 0 {
+		return "{}", nil
+	}
+	raw, err := json.Marshal(b)
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
+func unmarshalBindings(raw string) map[string]domain.MutationBinding {
+	if raw == "" || raw == "{}" {
+		return nil
+	}
+	var out map[string]domain.MutationBinding
+	if err := json.Unmarshal([]byte(raw), &out); err != nil || len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 // --- DatasetStore ---
 
 func (s *Store) ListDatasets(ctx context.Context) ([]domain.Dataset, error) {
-	rows, err := s.db.QueryContext(ctx, s.q(
-		`SELECT id, name, entity_model, entity_fingerprint, revision, created_at, updated_at FROM fastygo_datasets ORDER BY id ASC`,
+	rows, err := s.conn(ctx).QueryContext(ctx, s.q(
+		`SELECT id, name, entity_model, entity_fingerprint, bindings_json, revision, created_at, updated_at FROM fastygo_datasets ORDER BY id ASC`,
 	))
 	if err != nil {
 		return nil, err
@@ -88,13 +205,14 @@ func (s *Store) ListDatasets(ctx context.Context) ([]domain.Dataset, error) {
 	out := make([]domain.Dataset, 0)
 	for rows.Next() {
 		var ds domain.Dataset
-		var modelStr, createdStr, updatedStr string
-		if err := rows.Scan(&ds.ID, &ds.Name, &modelStr, &ds.EntityFingerprint, &ds.Revision, &createdStr, &updatedStr); err != nil {
+		var modelStr, bindingsStr, createdStr, updatedStr string
+		if err := rows.Scan(&ds.ID, &ds.Name, &modelStr, &ds.EntityFingerprint, &bindingsStr, &ds.Revision, &createdStr, &updatedStr); err != nil {
 			return nil, err
 		}
 		if modelStr != "" {
 			ds.EntityModel = json.RawMessage(modelStr)
 		}
+		ds.Bindings = unmarshalBindings(bindingsStr)
 		ds.CreatedAt = parseTime(createdStr)
 		ds.UpdatedAt = parseTime(updatedStr)
 		out = append(out, ds)
@@ -104,10 +222,10 @@ func (s *Store) ListDatasets(ctx context.Context) ([]domain.Dataset, error) {
 
 func (s *Store) GetDataset(ctx context.Context, id string) (domain.Dataset, error) {
 	var ds domain.Dataset
-	var modelStr, createdStr, updatedStr string
-	err := s.db.QueryRowContext(ctx, s.q(
-		`SELECT id, name, entity_model, entity_fingerprint, revision, created_at, updated_at FROM fastygo_datasets WHERE id = ?`,
-	), id).Scan(&ds.ID, &ds.Name, &modelStr, &ds.EntityFingerprint, &ds.Revision, &createdStr, &updatedStr)
+	var modelStr, bindingsStr, createdStr, updatedStr string
+	err := s.conn(ctx).QueryRowContext(ctx, s.q(
+		`SELECT id, name, entity_model, entity_fingerprint, bindings_json, revision, created_at, updated_at FROM fastygo_datasets WHERE id = ?`,
+	), id).Scan(&ds.ID, &ds.Name, &modelStr, &ds.EntityFingerprint, &bindingsStr, &ds.Revision, &createdStr, &updatedStr)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Dataset{}, fmt.Errorf("%w: dataset %q", domain.ErrNotFound, id)
 	}
@@ -117,12 +235,19 @@ func (s *Store) GetDataset(ctx context.Context, id string) (domain.Dataset, erro
 	if modelStr != "" {
 		ds.EntityModel = json.RawMessage(modelStr)
 	}
+	ds.Bindings = unmarshalBindings(bindingsStr)
 	ds.CreatedAt = parseTime(createdStr)
 	ds.UpdatedAt = parseTime(updatedStr)
 	return ds, nil
 }
 
 func (s *Store) SaveDataset(ctx context.Context, ds domain.Dataset) error {
+	return s.WithinTx(ctx, func(txCtx context.Context) error {
+		return s.saveDataset(txCtx, ds)
+	})
+}
+
+func (s *Store) saveDataset(ctx context.Context, ds domain.Dataset) error {
 	if err := ds.Validate(); err != nil {
 		return err
 	}
@@ -132,40 +257,44 @@ func (s *Store) SaveDataset(ctx context.Context, ds domain.Dataset) error {
 		if ds.Revision == 0 {
 			ds.Revision = existing.Revision
 		}
+		if ds.Bindings == nil && len(existing.Bindings) > 0 {
+			ds.Bindings = existing.Bindings
+		}
 	} else if !errors.Is(err, domain.ErrNotFound) {
 		return err
 	} else {
 		ds.CreatedAt = now
 	}
 	ds.UpdatedAt = now
+	bindingsStr, err := marshalBindings(ds.Bindings)
+	if err != nil {
+		return err
+	}
 	modelStr := string(ds.EntityModel)
-	_, err := s.db.ExecContext(ctx, s.q(s.dialect.UpsertDatasetSQL()),
-		ds.ID, ds.Name, modelStr, ds.EntityFingerprint, ds.Revision, formatTime(ds.CreatedAt), formatTime(ds.UpdatedAt),
+	_, err = s.conn(ctx).ExecContext(ctx, s.q(s.dialect.UpsertDatasetSQL()),
+		ds.ID, ds.Name, modelStr, ds.EntityFingerprint, bindingsStr, ds.Revision, formatTime(ds.CreatedAt), formatTime(ds.UpdatedAt),
 	)
 	return err
 }
 
 func (s *Store) DeleteDataset(ctx context.Context, id string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	for _, table := range []string{"fastygo_records", "fastygo_tombstones", "fastygo_idempotency"} {
-		if _, err := tx.ExecContext(ctx, s.q("DELETE FROM "+table+" WHERE dataset_id = ?"), id); err != nil {
+	return s.WithinTx(ctx, func(txCtx context.Context) error {
+		ex := s.conn(txCtx)
+		for _, table := range []string{"fastygo_records", "fastygo_tombstones", "fastygo_idempotency"} {
+			if _, err := ex.ExecContext(txCtx, s.q("DELETE FROM "+table+" WHERE dataset_id = ?"), id); err != nil {
+				return err
+			}
+		}
+		res, err := ex.ExecContext(txCtx, s.q(`DELETE FROM fastygo_datasets WHERE id = ?`), id)
+		if err != nil {
 			return err
 		}
-	}
-	res, err := tx.ExecContext(ctx, s.q(`DELETE FROM fastygo_datasets WHERE id = ?`), id)
-	if err != nil {
-		return err
-	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return fmt.Errorf("%w: dataset %q", domain.ErrNotFound, id)
-	}
-	return tx.Commit()
+		n, _ := res.RowsAffected()
+		if n == 0 {
+			return fmt.Errorf("%w: dataset %q", domain.ErrNotFound, id)
+		}
+		return nil
+	})
 }
 
 // --- RecordStore ---
@@ -174,7 +303,7 @@ func (s *Store) ListRecords(ctx context.Context, datasetID, collection string) (
 	if _, err := s.GetDataset(ctx, datasetID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, s.q(
+	rows, err := s.conn(ctx).QueryContext(ctx, s.q(
 		`SELECT id, dataset_id, collection, version, revision, data_json, created_at, updated_at
 		 FROM fastygo_records WHERE dataset_id = ? AND collection = ? ORDER BY id ASC`,
 	), datasetID, collection)
@@ -195,7 +324,7 @@ func (s *Store) ListRecords(ctx context.Context, datasetID, collection string) (
 }
 
 func (s *Store) GetRecord(ctx context.Context, datasetID, collection, id string) (domain.Record, error) {
-	row := s.db.QueryRowContext(ctx, s.q(
+	row := s.conn(ctx).QueryRowContext(ctx, s.q(
 		`SELECT id, dataset_id, collection, version, revision, data_json, created_at, updated_at
 		 FROM fastygo_records WHERE dataset_id = ? AND collection = ? AND id = ?`,
 	), datasetID, collection, id)
@@ -213,140 +342,137 @@ func (s *Store) CreateRecord(ctx context.Context, rec domain.Record) (domain.Rec
 	if err := rec.Validate(); err != nil {
 		return domain.Record{}, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return domain.Record{}, err
-	}
-	defer tx.Rollback()
-
-	rev, err := bumpDatasetRevisionTx(ctx, tx, s.dialect, rec.DatasetID)
-	if err != nil {
-		return domain.Record{}, err
-	}
-	now := time.Now().UTC()
-	rec.Version = 1
-	rec.Revision = rev
-	rec.CreatedAt = now
-	rec.UpdatedAt = now
-	dataBytes, err := json.Marshal(rec.Data)
-	if err != nil {
-		return domain.Record{}, err
-	}
-
-	_, err = tx.ExecContext(ctx, s.q(
-		`INSERT INTO fastygo_records (dataset_id, collection, id, version, revision, data_json, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-	), rec.DatasetID, rec.Collection, rec.ID, rec.Version, rec.Revision, string(dataBytes), formatTime(rec.CreatedAt), formatTime(rec.UpdatedAt))
-	if err != nil {
-		if s.dialect.IsUniqueViolation(err) {
-			return domain.Record{}, fmt.Errorf("%w: record %q already exists", domain.ErrDuplicate, rec.ID)
+	var created domain.Record
+	err := s.WithinTx(ctx, func(txCtx context.Context) error {
+		ex := s.conn(txCtx)
+		rev, err := bumpDatasetRevisionExec(txCtx, ex, s.dialect, rec.DatasetID)
+		if err != nil {
+			return err
 		}
-		return domain.Record{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return domain.Record{}, err
-	}
-	return rec, nil
+		now := time.Now().UTC()
+		rec.Version = 1
+		rec.Revision = rev
+		rec.CreatedAt = now
+		rec.UpdatedAt = now
+		dataBytes, err := json.Marshal(rec.Data)
+		if err != nil {
+			return err
+		}
+
+		_, err = ex.ExecContext(txCtx, s.q(
+			`INSERT INTO fastygo_records (dataset_id, collection, id, version, revision, data_json, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		), rec.DatasetID, rec.Collection, rec.ID, rec.Version, rec.Revision, string(dataBytes), formatTime(rec.CreatedAt), formatTime(rec.UpdatedAt))
+		if err != nil {
+			if s.dialect.IsUniqueViolation(err) {
+				return fmt.Errorf("%w: record %q already exists", domain.ErrDuplicate, rec.ID)
+			}
+			return err
+		}
+		// Clear any stale tombstone for a re-created record ID so snapshot restores never delete it.
+		if _, err := ex.ExecContext(txCtx, s.q(
+			`DELETE FROM fastygo_tombstones WHERE dataset_id = ? AND collection = ? AND id = ?`,
+		), rec.DatasetID, rec.Collection, rec.ID); err != nil {
+			return err
+		}
+		created = rec
+		return nil
+	})
+	return created, err
 }
 
 func (s *Store) UpdateRecord(ctx context.Context, rec domain.Record, expectedVersion int64) (domain.Record, error) {
 	if err := rec.Validate(); err != nil {
 		return domain.Record{}, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return domain.Record{}, err
-	}
-	defer tx.Rollback()
+	var updated domain.Record
+	err := s.WithinTx(ctx, func(txCtx context.Context) error {
+		ex := s.conn(txCtx)
+		var currentVersion int64
+		var createdStr string
+		err := ex.QueryRowContext(txCtx, s.q(
+			`SELECT version, created_at FROM fastygo_records WHERE dataset_id = ? AND collection = ? AND id = ?`,
+		), rec.DatasetID, rec.Collection, rec.ID).Scan(&currentVersion, &createdStr)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: record %q", domain.ErrNotFound, rec.ID)
+		}
+		if err != nil {
+			return err
+		}
+		if currentVersion != expectedVersion {
+			return fmt.Errorf("%w: expected version %d, got %d", domain.ErrVersionConflict, expectedVersion, currentVersion)
+		}
 
-	var currentVersion int64
-	var createdStr string
-	err = tx.QueryRowContext(ctx, s.q(
-		`SELECT version, created_at FROM fastygo_records WHERE dataset_id = ? AND collection = ? AND id = ?`,
-	), rec.DatasetID, rec.Collection, rec.ID).Scan(&currentVersion, &createdStr)
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.Record{}, fmt.Errorf("%w: record %q", domain.ErrNotFound, rec.ID)
-	}
-	if err != nil {
-		return domain.Record{}, err
-	}
-	if currentVersion != expectedVersion {
-		return domain.Record{}, fmt.Errorf("%w: expected version %d, got %d", domain.ErrVersionConflict, expectedVersion, currentVersion)
-	}
+		rev, err := bumpDatasetRevisionExec(txCtx, ex, s.dialect, rec.DatasetID)
+		if err != nil {
+			return err
+		}
+		now := time.Now().UTC()
+		rec.Version = currentVersion + 1
+		rec.Revision = rev
+		rec.CreatedAt = parseTime(createdStr)
+		rec.UpdatedAt = now
+		dataBytes, err := json.Marshal(rec.Data)
+		if err != nil {
+			return err
+		}
 
-	rev, err := bumpDatasetRevisionTx(ctx, tx, s.dialect, rec.DatasetID)
-	if err != nil {
-		return domain.Record{}, err
-	}
-	now := time.Now().UTC()
-	rec.Version = currentVersion + 1
-	rec.Revision = rev
-	rec.CreatedAt = parseTime(createdStr)
-	rec.UpdatedAt = now
-	dataBytes, err := json.Marshal(rec.Data)
-	if err != nil {
-		return domain.Record{}, err
-	}
-
-	res, err := tx.ExecContext(ctx, s.q(
-		`UPDATE fastygo_records SET version = ?, revision = ?, data_json = ?, updated_at = ?
-		 WHERE dataset_id = ? AND collection = ? AND id = ? AND version = ?`,
-	), rec.Version, rec.Revision, string(dataBytes), formatTime(rec.UpdatedAt),
-		rec.DatasetID, rec.Collection, rec.ID, expectedVersion)
-	if err != nil {
-		return domain.Record{}, err
-	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return domain.Record{}, fmt.Errorf("%w: concurrent update", domain.ErrVersionConflict)
-	}
-	if err := tx.Commit(); err != nil {
-		return domain.Record{}, err
-	}
-	return rec, nil
+		res, err := ex.ExecContext(txCtx, s.q(
+			`UPDATE fastygo_records SET version = ?, revision = ?, data_json = ?, updated_at = ?
+			 WHERE dataset_id = ? AND collection = ? AND id = ? AND version = ?`,
+		), rec.Version, rec.Revision, string(dataBytes), formatTime(rec.UpdatedAt),
+			rec.DatasetID, rec.Collection, rec.ID, expectedVersion)
+		if err != nil {
+			return err
+		}
+		n, _ := res.RowsAffected()
+		if n == 0 {
+			return fmt.Errorf("%w: concurrent update", domain.ErrVersionConflict)
+		}
+		updated = rec
+		return nil
+	})
+	return updated, err
 }
 
 func (s *Store) DeleteRecord(ctx context.Context, datasetID, collection, id string) (domain.Tombstone, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return domain.Tombstone{}, err
-	}
-	defer tx.Rollback()
+	var tb domain.Tombstone
+	err := s.WithinTx(ctx, func(txCtx context.Context) error {
+		ex := s.conn(txCtx)
+		res, err := ex.ExecContext(txCtx, s.q(
+			`DELETE FROM fastygo_records WHERE dataset_id = ? AND collection = ? AND id = ?`,
+		), datasetID, collection, id)
+		if err != nil {
+			return err
+		}
+		n, _ := res.RowsAffected()
+		if n == 0 {
+			return fmt.Errorf("%w: record %q", domain.ErrNotFound, id)
+		}
 
-	res, err := tx.ExecContext(ctx, s.q(
-		`DELETE FROM fastygo_records WHERE dataset_id = ? AND collection = ? AND id = ?`,
-	), datasetID, collection, id)
-	if err != nil {
-		return domain.Tombstone{}, err
-	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return domain.Tombstone{}, fmt.Errorf("%w: record %q", domain.ErrNotFound, id)
-	}
-
-	rev, err := bumpDatasetRevisionTx(ctx, tx, s.dialect, datasetID)
-	if err != nil {
-		return domain.Tombstone{}, err
-	}
-	tb := domain.Tombstone{
-		Collection: collection,
-		ID:         id,
-		DeletedAt:  time.Now().UTC(),
-		Revision:   rev,
-	}
-	if _, err := tx.ExecContext(ctx, s.q(s.dialect.UpsertTombstoneSQL()),
-		datasetID, tb.Collection, tb.ID, tb.Revision, formatTime(tb.DeletedAt),
-	); err != nil {
-		return domain.Tombstone{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return domain.Tombstone{}, err
-	}
-	return tb, nil
+		rev, err := bumpDatasetRevisionExec(txCtx, ex, s.dialect, datasetID)
+		if err != nil {
+			return err
+		}
+		tb = domain.Tombstone{
+			Collection: collection,
+			ID:         id,
+			DeletedAt:  time.Now().UTC(),
+			Revision:   rev,
+		}
+		if _, err := ex.ExecContext(txCtx, s.q(s.dialect.UpsertTombstoneSQL()),
+			datasetID, tb.Collection, tb.ID, tb.Revision, formatTime(tb.DeletedAt),
+		); err != nil {
+			return err
+		}
+		return nil
+	})
+	return tb, err
 }
 
 func (s *Store) RecordIdempotency(ctx context.Context, datasetID, key, recordID string) (string, bool, error) {
-	res, err := s.db.ExecContext(ctx, s.q(s.dialect.InsertIdempotencyIgnoreSQL()), datasetID, key, recordID)
+	ex := s.conn(ctx)
+	res, err := ex.ExecContext(ctx, s.q(s.dialect.InsertIdempotencyIgnoreSQL()), datasetID, key, recordID)
 	if err != nil {
 		return "", false, err
 	}
@@ -355,7 +481,7 @@ func (s *Store) RecordIdempotency(ctx context.Context, datasetID, key, recordID 
 		return recordID, false, nil
 	}
 	var existing string
-	err = s.db.QueryRowContext(ctx, s.q(
+	err = ex.QueryRowContext(ctx, s.q(
 		`SELECT record_id FROM fastygo_idempotency WHERE dataset_id = ? AND idem_key = ?`,
 	), datasetID, key).Scan(&existing)
 	if err != nil {
@@ -380,7 +506,8 @@ func (s *Store) ExportSnapshot(ctx context.Context, datasetID string, sinceRevis
 		Collections:       make(map[string][]domain.Record),
 	}
 
-	rows, err := s.db.QueryContext(ctx, s.q(
+	ex := s.conn(ctx)
+	rows, err := ex.QueryContext(ctx, s.q(
 		`SELECT id, dataset_id, collection, version, revision, data_json, created_at, updated_at
 		 FROM fastygo_records WHERE dataset_id = ? AND revision > ? ORDER BY collection ASC, id ASC`,
 	), datasetID, sinceRevision)
@@ -399,7 +526,7 @@ func (s *Store) ExportSnapshot(ctx context.Context, datasetID string, sinceRevis
 		return domain.Snapshot{}, err
 	}
 
-	tRows, err := s.db.QueryContext(ctx, s.q(
+	tRows, err := ex.QueryContext(ctx, s.q(
 		`SELECT collection, id, revision, deleted_at
 		 FROM fastygo_tombstones WHERE dataset_id = ? AND revision > ? ORDER BY revision ASC, collection ASC, id ASC`,
 	), datasetID, sinceRevision)
@@ -423,65 +550,101 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 	if err := snap.Validate(); err != nil {
 		return err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
+	return s.WithinTx(ctx, func(txCtx context.Context) error {
+		ex := s.conn(txCtx)
+		var currentFP string
+		var currentRev int64
+		err := ex.QueryRowContext(txCtx, s.q(
+			`SELECT entity_fingerprint, revision FROM fastygo_datasets WHERE id = ?`,
+		), snap.DatasetID).Scan(&currentFP, &currentRev)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: dataset %q", domain.ErrNotFound, snap.DatasetID)
+		}
+		if err != nil {
+			return err
+		}
+		if currentFP != "" && currentFP != snap.EntityFingerprint {
+			return fmt.Errorf("%w: dataset has %s, snapshot has %s", domain.ErrFingerprintMismatch, currentFP, snap.EntityFingerprint)
+		}
 
-	var currentFP string
-	var currentRev int64
-	err = tx.QueryRowContext(ctx, s.q(
-		`SELECT entity_fingerprint, revision FROM fastygo_datasets WHERE id = ?`,
-	), snap.DatasetID).Scan(&currentFP, &currentRev)
-	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("%w: dataset %q", domain.ErrNotFound, snap.DatasetID)
-	}
-	if err != nil {
-		return err
-	}
-	if currentFP != "" && currentFP != snap.EntityFingerprint {
-		return fmt.Errorf("%w: dataset has %s, snapshot has %s", domain.ErrFingerprintMismatch, currentFP, snap.EntityFingerprint)
-	}
+		for col, list := range snap.Collections {
+			for _, rec := range list {
+				var existingVersion int64
+				err := ex.QueryRowContext(txCtx, s.q(
+					`SELECT version FROM fastygo_records WHERE dataset_id = ? AND collection = ? AND id = ?`,
+				), snap.DatasetID, col, rec.ID).Scan(&existingVersion)
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+				if err == nil && rec.Version < existingVersion {
+					return fmt.Errorf("%w: snapshot record %s/%s v%d older than current v%d",
+						domain.ErrVersionConflict, col, rec.ID, rec.Version, existingVersion)
+				}
 
-	for col, list := range snap.Collections {
-		for _, rec := range list {
-			dataBytes, err := json.Marshal(rec.Data)
-			if err != nil {
+				var deletedRev int64
+				err = ex.QueryRowContext(txCtx, s.q(
+					`SELECT revision FROM fastygo_tombstones WHERE dataset_id = ? AND collection = ? AND id = ?`,
+				), snap.DatasetID, col, rec.ID).Scan(&deletedRev)
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+				if err == nil && deletedRev >= rec.Revision {
+					return fmt.Errorf("%w: snapshot record %s/%s was deleted later", domain.ErrVersionConflict, col, rec.ID)
+				}
+
+				dataBytes, err := json.Marshal(rec.Data)
+				if err != nil {
+					return err
+				}
+				if _, err := ex.ExecContext(txCtx, s.q(s.dialect.UpsertRecordSQL()),
+					snap.DatasetID, col, rec.ID, rec.Version, rec.Revision, string(dataBytes), formatTime(rec.CreatedAt), formatTime(rec.UpdatedAt),
+				); err != nil {
+					return err
+				}
+				// Drop any older tombstone superseded by this record revision.
+				if _, err := ex.ExecContext(txCtx, s.q(
+					`DELETE FROM fastygo_tombstones WHERE dataset_id = ? AND collection = ? AND id = ? AND revision < ?`,
+				), snap.DatasetID, col, rec.ID, rec.Revision); err != nil {
+					return err
+				}
+			}
+		}
+
+		for _, tb := range snap.Tombstones {
+			var existingRev int64
+			err := ex.QueryRowContext(txCtx, s.q(
+				`SELECT revision FROM fastygo_records WHERE dataset_id = ? AND collection = ? AND id = ?`,
+			), snap.DatasetID, tb.Collection, tb.ID).Scan(&existingRev)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, s.q(s.dialect.UpsertRecordSQL()),
-				snap.DatasetID, col, rec.ID, rec.Version, rec.Revision, string(dataBytes), formatTime(rec.CreatedAt), formatTime(rec.UpdatedAt),
+			// Never let an older tombstone delete a newer re-created record.
+			if err == nil && existingRev > tb.Revision {
+				continue
+			}
+			if _, err := ex.ExecContext(txCtx, s.q(
+				`DELETE FROM fastygo_records WHERE dataset_id = ? AND collection = ? AND id = ?`,
+			), snap.DatasetID, tb.Collection, tb.ID); err != nil {
+				return err
+			}
+			if _, err := ex.ExecContext(txCtx, s.q(s.dialect.UpsertTombstoneSQL()),
+				snap.DatasetID, tb.Collection, tb.ID, tb.Revision, formatTime(tb.DeletedAt),
 			); err != nil {
 				return err
 			}
 		}
-	}
 
-	for _, tb := range snap.Tombstones {
-		if _, err := tx.ExecContext(ctx, s.q(
-			`DELETE FROM fastygo_records WHERE dataset_id = ? AND collection = ? AND id = ?`,
-		), snap.DatasetID, tb.Collection, tb.ID); err != nil {
+		nextRev := currentRev
+		if snap.Revision > nextRev {
+			nextRev = snap.Revision
+		}
+		if _, err := ex.ExecContext(txCtx, s.q(
+			`UPDATE fastygo_datasets SET entity_fingerprint = ?, revision = ?, updated_at = ? WHERE id = ?`,
+		), snap.EntityFingerprint, nextRev, formatTime(time.Now().UTC()), snap.DatasetID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, s.q(s.dialect.UpsertTombstoneSQL()),
-			snap.DatasetID, tb.Collection, tb.ID, tb.Revision, formatTime(tb.DeletedAt),
-		); err != nil {
-			return err
-		}
-	}
-
-	nextRev := currentRev
-	if snap.Revision > nextRev {
-		nextRev = snap.Revision
-	}
-	if _, err := tx.ExecContext(ctx, s.q(
-		`UPDATE fastygo_datasets SET entity_fingerprint = ?, revision = ?, updated_at = ? WHERE id = ?`,
-	), snap.EntityFingerprint, nextRev, formatTime(time.Now().UTC()), snap.DatasetID); err != nil {
-		return err
-	}
-
-	return tx.Commit()
+		return nil
+	})
 }
 
 // --- MediaStore ---
@@ -489,20 +652,20 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 func (s *Store) PutBlob(ctx context.Context, data []byte) (string, error) {
 	sum := sha256.Sum256(data)
 	digest := "sha256:" + hex.EncodeToString(sum[:])
-	_, err := s.db.ExecContext(ctx, s.q(s.dialect.UpsertMediaBlobSQL()), digest, data, formatTime(time.Now().UTC()))
+	_, err := s.conn(ctx).ExecContext(ctx, s.q(s.dialect.UpsertMediaBlobSQL()), digest, data, formatTime(time.Now().UTC()))
 	return digest, err
 }
 
 func (s *Store) GetBlob(ctx context.Context, digest string) ([]byte, error) {
 	var data []byte
-	err := s.db.QueryRowContext(ctx, s.q(`SELECT data FROM fastygo_media_blobs WHERE digest = ?`), digest).Scan(&data)
+	err := s.conn(ctx).QueryRowContext(ctx, s.q(`SELECT data FROM fastygo_media_blobs WHERE digest = ?`), digest).Scan(&data)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: blob %q", domain.ErrNotFound, digest)
 	}
 	return data, err
 }
 
-// --- JobQueue ---
+// --- JobQueue (Transactional Outbox) ---
 
 func (s *Store) Enqueue(ctx context.Context, job domain.Job) error {
 	if err := job.Validate(); err != nil {
@@ -511,42 +674,39 @@ func (s *Store) Enqueue(ctx context.Context, job domain.Job) error {
 	if job.CreatedAt.IsZero() {
 		job.CreatedAt = time.Now().UTC()
 	}
-	_, err := s.db.ExecContext(ctx, s.q(
+	_, err := s.conn(ctx).ExecContext(ctx, s.q(
 		`INSERT INTO fastygo_jobs (id, dataset_id, topic, payload_json, created_at) VALUES (?, ?, ?, ?, ?)`,
 	), job.ID, job.DatasetID, job.Topic, string(job.Payload), formatTime(job.CreatedAt))
 	return err
 }
 
 func (s *Store) Dequeue(ctx context.Context) (domain.Job, bool, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return domain.Job{}, false, err
-	}
-	defer tx.Rollback()
-
-	var seq int64
 	var job domain.Job
-	var payloadStr, createdStr string
-	err = tx.QueryRowContext(ctx, s.q(
-		`SELECT seq, id, dataset_id, topic, payload_json, created_at FROM fastygo_jobs ORDER BY seq ASC LIMIT 1`,
-	)).Scan(&seq, &job.ID, &job.DatasetID, &job.Topic, &payloadStr, &createdStr)
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.Job{}, false, nil
-	}
-	if err != nil {
-		return domain.Job{}, false, err
-	}
-	if _, err := tx.ExecContext(ctx, s.q(`DELETE FROM fastygo_jobs WHERE seq = ?`), seq); err != nil {
-		return domain.Job{}, false, err
-	}
-	if err := tx.Commit(); err != nil {
-		return domain.Job{}, false, err
-	}
-	if payloadStr != "" {
-		job.Payload = json.RawMessage(payloadStr)
-	}
-	job.CreatedAt = parseTime(createdStr)
-	return job, true, nil
+	var found bool
+	err := s.WithinTx(ctx, func(txCtx context.Context) error {
+		ex := s.conn(txCtx)
+		var seq int64
+		var payloadStr, createdStr string
+		err := ex.QueryRowContext(txCtx, s.q(
+			`SELECT seq, id, dataset_id, topic, payload_json, created_at FROM fastygo_jobs ORDER BY seq ASC LIMIT 1`,
+		)).Scan(&seq, &job.ID, &job.DatasetID, &job.Topic, &payloadStr, &createdStr)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := ex.ExecContext(txCtx, s.q(`DELETE FROM fastygo_jobs WHERE seq = ?`), seq); err != nil {
+			return err
+		}
+		if payloadStr != "" {
+			job.Payload = json.RawMessage(payloadStr)
+		}
+		job.CreatedAt = parseTime(createdStr)
+		found = true
+		return nil
+	})
+	return job, found, err
 }
 
 func (s *Store) Len() int {
@@ -578,9 +738,9 @@ func scanRecord(sc scanner) (domain.Record, error) {
 	return rec, nil
 }
 
-func bumpDatasetRevisionTx(ctx context.Context, tx *sql.Tx, d Dialect, datasetID string) (int64, error) {
+func bumpDatasetRevisionExec(ctx context.Context, ex sqlExecer, d Dialect, datasetID string) (int64, error) {
 	var rev int64
-	err := tx.QueryRowContext(ctx, Rebind(`SELECT revision FROM fastygo_datasets WHERE id = ?`, d), datasetID).Scan(&rev)
+	err := ex.QueryRowContext(ctx, Rebind(`SELECT revision FROM fastygo_datasets WHERE id = ?`, d), datasetID).Scan(&rev)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, fmt.Errorf("%w: dataset %q", domain.ErrNotFound, datasetID)
 	}
@@ -588,7 +748,7 @@ func bumpDatasetRevisionTx(ctx context.Context, tx *sql.Tx, d Dialect, datasetID
 		return 0, err
 	}
 	rev++
-	if _, err := tx.ExecContext(ctx, Rebind(`UPDATE fastygo_datasets SET revision = ?, updated_at = ? WHERE id = ?`, d),
+	if _, err := ex.ExecContext(ctx, Rebind(`UPDATE fastygo_datasets SET revision = ?, updated_at = ? WHERE id = ?`, d),
 		rev, formatTime(time.Now().UTC()), datasetID,
 	); err != nil {
 		return 0, err
@@ -597,7 +757,7 @@ func bumpDatasetRevisionTx(ctx context.Context, tx *sql.Tx, d Dialect, datasetID
 }
 
 func (s *Store) ListBlobs(ctx context.Context) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, s.q(`SELECT digest FROM fastygo_media_blobs ORDER BY digest ASC`))
+	rows, err := s.conn(ctx).QueryContext(ctx, s.q(`SELECT digest FROM fastygo_media_blobs ORDER BY digest ASC`))
 	if err != nil {
 		return nil, err
 	}
@@ -614,7 +774,7 @@ func (s *Store) ListBlobs(ctx context.Context) ([]string, error) {
 }
 
 func (s *Store) ExportIdempotency(ctx context.Context, datasetID string) (map[string]string, error) {
-	rows, err := s.db.QueryContext(ctx, s.q(
+	rows, err := s.conn(ctx).QueryContext(ctx, s.q(
 		`SELECT idem_key, record_id FROM fastygo_idempotency WHERE dataset_id = ? ORDER BY idem_key ASC`,
 	), datasetID)
 	if err != nil {
@@ -632,25 +792,23 @@ func (s *Store) ExportIdempotency(ctx context.Context, datasetID string) (map[st
 	return out, rows.Err()
 }
 
-func (s *Store) ImportIdempotency(ctx context.Context, datasetID string, entries map[string]string) error {
-	if len(entries) == 0 {
+func (s *Store) ImportIdempotency(ctx context.Context, datasetID string, keys map[string]string) error {
+	if len(keys) == 0 {
 		return nil
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	for k, v := range entries {
-		if _, err := tx.ExecContext(ctx, s.q(s.dialect.InsertIdempotencyIgnoreSQL()), datasetID, k, v); err != nil {
-			return err
+	return s.WithinTx(ctx, func(txCtx context.Context) error {
+		ex := s.conn(txCtx)
+		for k, v := range keys {
+			if _, err := ex.ExecContext(txCtx, s.q(s.dialect.InsertIdempotencyIgnoreSQL()), datasetID, k, v); err != nil {
+				return err
+			}
 		}
-	}
-	return tx.Commit()
+		return nil
+	})
 }
 
 func (s *Store) ListJobs(ctx context.Context) ([]domain.Job, error) {
-	rows, err := s.db.QueryContext(ctx, s.q(
+	rows, err := s.conn(ctx).QueryContext(ctx, s.q(
 		`SELECT id, dataset_id, topic, payload_json, created_at FROM fastygo_jobs ORDER BY seq ASC`,
 	))
 	if err != nil {

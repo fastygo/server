@@ -14,13 +14,14 @@ var slugRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
 
 // Dataset isolates a site, cabinet, or workspace inside the server.
 type Dataset struct {
-	ID                string          `json:"id"`
-	Name              string          `json:"name"`
-	EntityModel       json.RawMessage `json:"entityModel,omitempty"`
-	EntityFingerprint string          `json:"entityFingerprint,omitempty"`
-	Revision          int64           `json:"revision"`
-	CreatedAt         time.Time       `json:"createdAt"`
-	UpdatedAt         time.Time       `json:"updatedAt"`
+	ID                string                     `json:"id"`
+	Name              string                     `json:"name"`
+	EntityModel       json.RawMessage            `json:"entityModel,omitempty"`
+	EntityFingerprint string                     `json:"entityFingerprint,omitempty"`
+	Bindings          map[string]MutationBinding `json:"bindings,omitempty"`
+	Revision          int64                      `json:"revision"`
+	CreatedAt         time.Time                  `json:"createdAt"`
+	UpdatedAt         time.Time                  `json:"updatedAt"`
 }
 
 func (d Dataset) Validate() error {

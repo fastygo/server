@@ -42,11 +42,8 @@ func TestPostgresDialectContractAndPlaceholders(t *testing.T) {
 
 func TestPostgresLiveContractSuite(t *testing.T) {
 	dsn := os.Getenv("FASTYGO_TEST_POSTGRES_DSN")
-	if dsn == "" {
-		dsn = os.Getenv("FASTYGO_POSTGRES_DSN")
-	}
-	if dsn == "" {
-		t.Skip("set FASTYGO_TEST_POSTGRES_DSN to run live PostgreSQL contract suite")
+	if dsn == "" || os.Getenv("FASTYGO_TEST_ALLOW_TRUNCATE") != "1" {
+		t.Skip("set FASTYGO_TEST_POSTGRES_DSN and FASTYGO_TEST_ALLOW_TRUNCATE=1 to run destructive live PostgreSQL contract suite")
 	}
 	storetest.RunContractSuite(t, func(t *testing.T) ports.Store {
 		st, err := postgres.Open(context.Background(), dsn)

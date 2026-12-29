@@ -54,6 +54,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := h.principal(r)
+	if p == nil {
+		w.WriteHeader(http.StatusUnauthorized)
+		writeRPC(w, rpcResponse{JSONRPC: "2.0", ID: req.ID, Error: &rpcError{Code: -32001, Message: "unauthorized"}})
+		return
+	}
 	res, rpcErr := h.dispatch(r.Context(), p, req)
 	writeRPC(w, rpcResponse{JSONRPC: "2.0", ID: req.ID, Result: res, Error: rpcErr})
 }

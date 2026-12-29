@@ -72,6 +72,11 @@ type Module interface {
 	MCPTools() []MCPToolSpec
 }
 
+// Transactor runs a multi-step unit of work (records, idempotency, outbox jobs) atomically.
+type Transactor interface {
+	WithinTx(ctx context.Context, fn func(txCtx context.Context) error) error
+}
+
 // Store is the composite persistence contract implemented by memory, sqlite, postgres, and mariadb drivers.
 type Store interface {
 	DatasetStore

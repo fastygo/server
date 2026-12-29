@@ -259,4 +259,111 @@ func RunContractSuite(t *testing.T, newStore Factory) {
 			t.Fatalf("expected empty queue, got ok=%v err=%v", ok, err)
 		}
 	})
+
+	t.Run("TransactionsBindingsAndSnapshotSafety", func(t *testing.T) {
+		ctx := context.Background()
+		st := newStore(t)
+		defer st.Close()
+
+		ds := domain.Dataset{
+			ID:                "tx_site",
+			Name:              "TX Site",
+			EntityFingerprint: "3:abcdef1234567890",
+			Bindings: map[string]domain.MutationBinding{
+				"lead_form": {Name: "lead_form", Collection: "leads", HoneypotField: "hp"},
+			},
+		}
+		if err := st.SaveDataset(ctx, ds); err != nil {
+			t.Fatalf("SaveDataset with bindings: %v", err)
+		}
+		gotDS, err := st.GetDataset(ctx, "tx_site")
+		if err != nil || gotDS.Bindings["lead_form"].Collection != "leads" {
+			t.Fatalf("expected persisted bindings, got %+v err=%v", gotDS.Bindings, err)
+		}
+
+		// Delete + re-create same ID must survive snapshot export/apply.
+		r1, err := st.CreateRecord(ctx, domain.Record{ID: "same", DatasetID: "tx_site", Collection: "leads", Data: map[string]any{"v": "first"}})
+		if err != nil {
+			t.Fatalf("CreateRecord 1: %v", err)
+		}
+		snapV1, err := st.ExportSnapshot(ctx, "tx_site", 0)
+		if err != nil {
+			t.Fatalf("ExportSnapshot v1: %v", err)
+		}
+		if _, err := st.UpdateRecord(ctx, domain.Record{ID: "same", DatasetID: "tx_site", Collection: "leads", Version: r1.Version, Data: map[string]any{"v": "second"}}, r1.Version); err != nil {
+			t.Fatalf("UpdateRecord: %v", err)
+		}
+		if err := st.ApplySnapshot(ctx, snapV1); !errors.Is(err, domain.ErrVersionConflict) {
+			t.Fatalf("expected ErrVersionConflict on stale snapshot, got %v", err)
+		}
+
+		if _, err := st.DeleteRecord(ctx, "tx_site", "leads", "same"); err != nil {
+			t.Fatalf("DeleteRecord: %v", err)
+		}
+		if err := st.ApplySnapshot(ctx, snapV1); !errors.Is(err, domain.ErrVersionConflict) {
+			t.Fatalf("expected ErrVersionConflict when restoring a deleted record, got %v", err)
+		}
+		deleted, err := st.ExportSnapshot(ctx, "tx_site", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.CreateRecord(ctx, domain.Record{ID: "same", DatasetID: "tx_site", Collection: "leads", Data: map[string]any{"v": "recreated"}}); err != nil {
+			t.Fatalf("CreateRecord recreate: %v", err)
+		}
+		snapRecreated, err := st.ExportSnapshot(ctx, "tx_site", 0)
+		if err != nil {
+			t.Fatalf("ExportSnapshot recreated: %v", err)
+		}
+		if err := st.ApplySnapshot(ctx, deleted); err != nil {
+			t.Fatalf("apply older deletion: %v", err)
+		}
+		if _, err := st.GetRecord(ctx, "tx_site", "leads", "same"); err != nil {
+			t.Fatalf("older deletion removed recreated record: %v", err)
+		}
+
+		if err := st.ApplySnapshot(ctx, deleted); err != nil {
+			t.Fatalf("apply older deletion: %v", err)
+		}
+		if _, err := st.GetRecord(ctx, "tx_site", "leads", "same"); err != nil {
+			t.Fatalf("older deletion removed recreated record: %v", err)
+		}
+
+		dst := newStore(t)
+		defer dst.Close()
+		if err := dst.SaveDataset(ctx, ds); err != nil {
+			t.Fatalf("dst SaveDataset: %v", err)
+		}
+		if err := dst.ApplySnapshot(ctx, snapRecreated); err != nil {
+			t.Fatalf("dst ApplySnapshot recreated: %v", err)
+		}
+		gotRec, err := dst.GetRecord(ctx, "tx_site", "leads", "same")
+		if err != nil || gotRec.Data["v"] != "recreated" {
+			t.Fatalf("expected recreated record after restore, got %+v err=%v", gotRec, err)
+		}
+
+		// WithinTx rollback must undo records, idempotency, and outbox jobs.
+		if txer, ok := st.(ports.Transactor); ok {
+			err := txer.WithinTx(ctx, func(txCtx context.Context) error {
+				if _, err := st.CreateRecord(txCtx, domain.Record{ID: "rolled_back", DatasetID: "tx_site", Collection: "leads", Data: map[string]any{"v": "nope"}}); err != nil {
+					return err
+				}
+				if _, _, err := st.RecordIdempotency(txCtx, "tx_site", "idem-rb", "rolled_back"); err != nil {
+					return err
+				}
+				if err := st.Enqueue(txCtx, domain.Job{ID: "j-rb", DatasetID: "tx_site", Topic: "test.rb", Payload: json.RawMessage(`{}`)}); err != nil {
+					return err
+				}
+				return errors.New("force rollback")
+			})
+			if err == nil {
+				t.Fatalf("expected rollback error")
+			}
+			if _, err := st.GetRecord(ctx, "tx_site", "leads", "rolled_back"); !errors.Is(err, domain.ErrNotFound) {
+				t.Fatalf("expected rolled_back record absent, got %v", err)
+			}
+			if st.Len() != 0 {
+				t.Fatalf("expected rolled_back job queue empty, got %d", st.Len())
+			}
+		}
+	})
 }

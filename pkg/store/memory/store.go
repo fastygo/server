@@ -14,6 +14,7 @@ import (
 
 // Store is a thread-safe in-memory implementation of all core server persistence ports.
 type Store struct {
+	txMu        sync.Mutex
 	mu          sync.RWMutex
 	datasets    map[string]domain.Dataset
 	records     map[string]map[string]map[string]domain.Record // dataset -> collection -> id
@@ -33,7 +34,10 @@ func NewStore() *Store {
 	}
 }
 
-func (s *Store) ListDatasets(_ context.Context) ([]domain.Dataset, error) {
+func (s *Store) ListDatasets(ctx context.Context) ([]domain.Dataset, error) {
+	release := s.enter(ctx)
+	defer release()
+
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]domain.Dataset, 0, len(s.datasets))
@@ -44,7 +48,10 @@ func (s *Store) ListDatasets(_ context.Context) ([]domain.Dataset, error) {
 	return out, nil
 }
 
-func (s *Store) GetDataset(_ context.Context, id string) (domain.Dataset, error) {
+func (s *Store) GetDataset(ctx context.Context, id string) (domain.Dataset, error) {
+	release := s.enter(ctx)
+	defer release()
+
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	ds, ok := s.datasets[id]
@@ -54,7 +61,10 @@ func (s *Store) GetDataset(_ context.Context, id string) (domain.Dataset, error)
 	return ds, nil
 }
 
-func (s *Store) SaveDataset(_ context.Context, ds domain.Dataset) error {
+func (s *Store) SaveDataset(ctx context.Context, ds domain.Dataset) error {
+	release := s.enter(ctx)
+	defer release()
+
 	if err := ds.Validate(); err != nil {
 		return err
 	}
@@ -65,6 +75,9 @@ func (s *Store) SaveDataset(_ context.Context, ds domain.Dataset) error {
 		ds.CreatedAt = existing.CreatedAt
 		if ds.Revision < existing.Revision {
 			ds.Revision = existing.Revision
+		}
+		if ds.Bindings == nil {
+			ds.Bindings = existing.Bindings
 		}
 	} else {
 		ds.CreatedAt = now
@@ -77,7 +90,10 @@ func (s *Store) SaveDataset(_ context.Context, ds domain.Dataset) error {
 	return nil
 }
 
-func (s *Store) DeleteDataset(_ context.Context, id string) error {
+func (s *Store) DeleteDataset(ctx context.Context, id string) error {
+	release := s.enter(ctx)
+	defer release()
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.datasets[id]; !ok {
@@ -90,7 +106,10 @@ func (s *Store) DeleteDataset(_ context.Context, id string) error {
 	return nil
 }
 
-func (s *Store) ListRecords(_ context.Context, datasetID, collection string) ([]domain.Record, error) {
+func (s *Store) ListRecords(ctx context.Context, datasetID, collection string) ([]domain.Record, error) {
+	release := s.enter(ctx)
+	defer release()
+
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if _, ok := s.datasets[datasetID]; !ok {
@@ -105,7 +124,10 @@ func (s *Store) ListRecords(_ context.Context, datasetID, collection string) ([]
 	return out, nil
 }
 
-func (s *Store) GetRecord(_ context.Context, datasetID, collection, id string) (domain.Record, error) {
+func (s *Store) GetRecord(ctx context.Context, datasetID, collection, id string) (domain.Record, error) {
+	release := s.enter(ctx)
+	defer release()
+
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	colMap := s.records[datasetID][collection]
@@ -116,7 +138,10 @@ func (s *Store) GetRecord(_ context.Context, datasetID, collection, id string) (
 	return cloneRecord(r), nil
 }
 
-func (s *Store) CreateRecord(_ context.Context, rec domain.Record) (domain.Record, error) {
+func (s *Store) CreateRecord(ctx context.Context, rec domain.Record) (domain.Record, error) {
+	release := s.enter(ctx)
+	defer release()
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ds, ok := s.datasets[rec.DatasetID]
@@ -142,10 +167,25 @@ func (s *Store) CreateRecord(_ context.Context, rec domain.Record) (domain.Recor
 		return domain.Record{}, err
 	}
 	s.records[rec.DatasetID][rec.Collection][rec.ID] = cloneRecord(rec)
+	kept := make([]domain.Tombstone, 0, len(s.tombstones[rec.DatasetID]))
+	for _, tb := range s.tombstones[rec.DatasetID] {
+		if tb.Collection == rec.Collection && tb.ID == rec.ID {
+			continue
+		}
+		kept = append(kept, tb)
+	}
+	if len(kept) == 0 {
+		delete(s.tombstones, rec.DatasetID)
+	} else {
+		s.tombstones[rec.DatasetID] = kept
+	}
 	return cloneRecord(rec), nil
 }
 
-func (s *Store) UpdateRecord(_ context.Context, rec domain.Record, expectedVersion int64) (domain.Record, error) {
+func (s *Store) UpdateRecord(ctx context.Context, rec domain.Record, expectedVersion int64) (domain.Record, error) {
+	release := s.enter(ctx)
+	defer release()
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ds, ok := s.datasets[rec.DatasetID]
@@ -173,7 +213,10 @@ func (s *Store) UpdateRecord(_ context.Context, rec domain.Record, expectedVersi
 	return cloneRecord(rec), nil
 }
 
-func (s *Store) DeleteRecord(_ context.Context, datasetID, collection, id string) (domain.Tombstone, error) {
+func (s *Store) DeleteRecord(ctx context.Context, datasetID, collection, id string) (domain.Tombstone, error) {
+	release := s.enter(ctx)
+	defer release()
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ds, ok := s.datasets[datasetID]
@@ -200,7 +243,10 @@ func (s *Store) DeleteRecord(_ context.Context, datasetID, collection, id string
 	return tb, nil
 }
 
-func (s *Store) RecordIdempotency(_ context.Context, datasetID, key, recordID string) (string, bool, error) {
+func (s *Store) RecordIdempotency(ctx context.Context, datasetID, key, recordID string) (string, bool, error) {
+	release := s.enter(ctx)
+	defer release()
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.idempotency[datasetID]; !ok {
@@ -213,7 +259,10 @@ func (s *Store) RecordIdempotency(_ context.Context, datasetID, key, recordID st
 	return recordID, false, nil
 }
 
-func (s *Store) ExportSnapshot(_ context.Context, datasetID string, sinceRevision int64) (domain.Snapshot, error) {
+func (s *Store) ExportSnapshot(ctx context.Context, datasetID string, sinceRevision int64) (domain.Snapshot, error) {
+	release := s.enter(ctx)
+	defer release()
+
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	ds, ok := s.datasets[datasetID]
@@ -246,7 +295,10 @@ func (s *Store) ExportSnapshot(_ context.Context, datasetID string, sinceRevisio
 	}, nil
 }
 
-func (s *Store) ApplySnapshot(_ context.Context, snap domain.Snapshot) error {
+func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
+	release := s.enter(ctx)
+	defer release()
+
 	if err := snap.Validate(); err != nil {
 		return err
 	}
@@ -268,6 +320,7 @@ func (s *Store) ApplySnapshot(_ context.Context, snap domain.Snapshot) error {
 		}
 		nextCols[colName] = cp
 	}
+	nextTbs := append([]domain.Tombstone(nil), s.tombstones[snap.DatasetID]...)
 	for colName, rows := range snap.Collections {
 		if _, ok := nextCols[colName]; !ok {
 			nextCols[colName] = make(map[string]domain.Record)
@@ -276,15 +329,48 @@ func (s *Store) ApplySnapshot(_ context.Context, snap domain.Snapshot) error {
 			if existing, exists := nextCols[colName][r.ID]; exists && r.Version < existing.Version {
 				return fmt.Errorf("%w: snapshot record %s/%s version %d < local %d", domain.ErrVersionConflict, colName, r.ID, r.Version, existing.Version)
 			}
+			deletedLater := false
+			kept := nextTbs[:0:0]
+			for _, tb := range nextTbs {
+				if tb.Collection == colName && tb.ID == r.ID {
+					if tb.Revision >= r.Revision {
+						deletedLater = true
+					} else {
+						continue
+					}
+				}
+				kept = append(kept, tb)
+			}
+			nextTbs = kept
+			if deletedLater {
+				return fmt.Errorf("%w: snapshot record %s/%s was deleted later", domain.ErrVersionConflict, colName, r.ID)
+			}
 			nextCols[colName][r.ID] = cloneRecord(r)
 		}
 	}
-	nextTbs := append([]domain.Tombstone(nil), s.tombstones[snap.DatasetID]...)
 	for _, tb := range snap.Tombstones {
 		if colMap, ok := nextCols[tb.Collection]; ok {
+			if existing, exists := colMap[tb.ID]; exists && existing.Revision > tb.Revision {
+				continue
+			}
 			delete(colMap, tb.ID)
 		}
-		nextTbs = append(nextTbs, tb)
+		kept := make([]domain.Tombstone, 0, len(nextTbs)+1)
+		newer := false
+		for _, existing := range nextTbs {
+			if existing.Collection == tb.Collection && existing.ID == tb.ID {
+				if existing.Revision > tb.Revision {
+					newer = true
+					kept = append(kept, existing)
+				}
+				continue
+			}
+			kept = append(kept, existing)
+		}
+		if !newer {
+			kept = append(kept, tb)
+		}
+		nextTbs = kept
 	}
 	if snap.Revision > ds.Revision {
 		ds.Revision = snap.Revision
@@ -296,7 +382,10 @@ func (s *Store) ApplySnapshot(_ context.Context, snap domain.Snapshot) error {
 	return nil
 }
 
-func (s *Store) PutBlob(_ context.Context, data []byte) (string, error) {
+func (s *Store) PutBlob(ctx context.Context, data []byte) (string, error) {
+	release := s.enter(ctx)
+	defer release()
+
 	sum := sha256.Sum256(data)
 	digest := "sha256:" + hex.EncodeToString(sum[:])
 	s.mu.Lock()
@@ -307,7 +396,10 @@ func (s *Store) PutBlob(_ context.Context, data []byte) (string, error) {
 	return digest, nil
 }
 
-func (s *Store) GetBlob(_ context.Context, digest string) ([]byte, error) {
+func (s *Store) GetBlob(ctx context.Context, digest string) ([]byte, error) {
+	release := s.enter(ctx)
+	defer release()
+
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	b, ok := s.blobs[digest]
@@ -319,7 +411,10 @@ func (s *Store) GetBlob(_ context.Context, digest string) ([]byte, error) {
 	return cp, nil
 }
 
-func (s *Store) Enqueue(_ context.Context, job domain.Job) error {
+func (s *Store) Enqueue(ctx context.Context, job domain.Job) error {
+	release := s.enter(ctx)
+	defer release()
+
 	if err := job.Validate(); err != nil {
 		return err
 	}
@@ -329,7 +424,10 @@ func (s *Store) Enqueue(_ context.Context, job domain.Job) error {
 	return nil
 }
 
-func (s *Store) Dequeue(_ context.Context) (domain.Job, bool, error) {
+func (s *Store) Dequeue(ctx context.Context) (domain.Job, bool, error) {
+	release := s.enter(ctx)
+	defer release()
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.jobs) == 0 {
@@ -338,12 +436,6 @@ func (s *Store) Dequeue(_ context.Context) (domain.Job, bool, error) {
 	job := s.jobs[0]
 	s.jobs = s.jobs[1:]
 	return job, true, nil
-}
-
-func (s *Store) Len() int {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return len(s.jobs)
 }
 
 func cloneRecord(r domain.Record) domain.Record {
@@ -359,7 +451,10 @@ func cloneRecord(r domain.Record) domain.Record {
 
 func (s *Store) Close() error { return nil }
 
-func (s *Store) ListBlobs(_ context.Context) ([]string, error) {
+func (s *Store) ListBlobs(ctx context.Context) ([]string, error) {
+	release := s.enter(ctx)
+	defer release()
+
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]string, 0, len(s.blobs))
@@ -370,7 +465,10 @@ func (s *Store) ListBlobs(_ context.Context) ([]string, error) {
 	return out, nil
 }
 
-func (s *Store) ExportIdempotency(_ context.Context, datasetID string) (map[string]string, error) {
+func (s *Store) ExportIdempotency(ctx context.Context, datasetID string) (map[string]string, error) {
+	release := s.enter(ctx)
+	defer release()
+
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make(map[string]string)
@@ -380,7 +478,10 @@ func (s *Store) ExportIdempotency(_ context.Context, datasetID string) (map[stri
 	return out, nil
 }
 
-func (s *Store) ImportIdempotency(_ context.Context, datasetID string, entries map[string]string) error {
+func (s *Store) ImportIdempotency(ctx context.Context, datasetID string, entries map[string]string) error {
+	release := s.enter(ctx)
+	defer release()
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.idempotency[datasetID]; !ok {
@@ -394,10 +495,19 @@ func (s *Store) ImportIdempotency(_ context.Context, datasetID string, entries m
 	return nil
 }
 
-func (s *Store) ListJobs(_ context.Context) ([]domain.Job, error) {
+func (s *Store) ListJobs(ctx context.Context) ([]domain.Job, error) {
+	release := s.enter(ctx)
+	defer release()
+
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]domain.Job, len(s.jobs))
 	copy(out, s.jobs)
 	return out, nil
+}
+
+func (s *Store) Len() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return len(s.jobs)
 }

@@ -1,9 +1,11 @@
 package migrate
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 
 	"github.com/fastygo/server/pkg/domain"
@@ -216,11 +218,22 @@ func Verify(ctx context.Context, src, dst ports.Store, opts Options) (VerifyRepo
 				if sRows[i].ID != dRows[i].ID || sRows[i].Version != dRows[i].Version || sRows[i].Revision != dRows[i].Revision {
 					return rep, fmt.Errorf("%w: dataset %q record %q metadata mismatch", domain.ErrValidation, ds.ID, sRows[i].ID)
 				}
+				sData, errS := json.Marshal(sRows[i].Data)
+				dData, errD := json.Marshal(dRows[i].Data)
+				if errS != nil || errD != nil || !bytes.Equal(sData, dData) {
+					return rep, fmt.Errorf("%w: dataset %q collection %q record %q data mismatch", domain.ErrValidation, ds.ID, col, sRows[i].ID)
+				}
 			}
 			rep.Records += len(sRows)
 		}
 		if len(sSnap.Tombstones) != len(dSnap.Tombstones) {
 			return rep, fmt.Errorf("%w: dataset %q tombstone count mismatch (%d vs %d)", domain.ErrValidation, ds.ID, len(sSnap.Tombstones), len(dSnap.Tombstones))
+		}
+		for i := range sSnap.Tombstones {
+			st, dt := sSnap.Tombstones[i], dSnap.Tombstones[i]
+			if st.Collection != dt.Collection || st.ID != dt.ID || st.Revision != dt.Revision {
+				return rep, fmt.Errorf("%w: dataset %q tombstone mismatch at %s/%s", domain.ErrValidation, ds.ID, st.Collection, st.ID)
+			}
 		}
 		rep.Tombstones += len(sSnap.Tombstones)
 		rep.Datasets++

@@ -70,11 +70,8 @@ func TestMariaDBDialectContractAndUTF8MB4IndexLimits(t *testing.T) {
 
 func TestMariaDBLiveContractSuite(t *testing.T) {
 	dsn := os.Getenv("FASTYGO_TEST_MARIADB_DSN")
-	if dsn == "" {
-		dsn = os.Getenv("FASTYGO_MARIADB_DSN")
-	}
-	if dsn == "" {
-		t.Skip("set FASTYGO_TEST_MARIADB_DSN to run live MariaDB contract suite")
+	if dsn == "" || os.Getenv("FASTYGO_TEST_ALLOW_TRUNCATE") != "1" {
+		t.Skip("set FASTYGO_TEST_MARIADB_DSN and FASTYGO_TEST_ALLOW_TRUNCATE=1 to run destructive live MariaDB contract suite")
 	}
 	storetest.RunContractSuite(t, func(t *testing.T) ports.Store {
 		st, err := mariadb.Open(context.Background(), dsn)

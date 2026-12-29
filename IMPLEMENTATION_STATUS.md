@@ -1,0 +1,18 @@
+# Implementation Status — fastygo/server
+
+## Implemented & Tested
+- Core domain model (`Dataset`, `Record`, `Tombstone`, `Snapshot`, `MutationBinding`, `IntakeEnvelope`, `Job`, `Principal`).
+- Entity v3 schema gate with strict field type validation (`string`, `text`, `email`, `url`, `ulid`, `date`, `datetime`, `timestamp`, `relation`, `integer`, `number`, `boolean`, `enum`, `json`) and PII field stripping.
+- `ports.Transactor` (`WithinTx`) on both `memory.Store` and `sqlstore.Store` (covering records, datasets, tombstones, idempotency keys, and `JobQueue` transactional outbox).
+- Version-checked `ApplySnapshot` (rejects stale record versions in both memory and SQLite/SQL stores) and revision-aware tombstone handling (re-creating a deleted ID survives snapshot restore).
+- Deep `migrate.Verify` checking dataset metadata, record payloads (`Data`), tombstones, idempotency keys, and media blobs.
+- Persisted `MutationBinding`s on `Dataset` and fingerprint-keyed schema cache in `CoreService` (multi-instance safe).
+- Fail-closed online auth on REST (`pkg/httpapi`) and MCP (`pkg/mcp`) when `OfflineMode: false` and `BearerToken == ""`.
+- SQL drivers: pure-Go SQLite (`modernc.org/sqlite`), PostgreSQL (`pgx/v5`), MariaDB (`go-sql-driver/mysql`) sharing `pkg/store/sqlstore`.
+
+## Planned / Not Yet Implemented
+- Dataset-scoped multi-tenant RBAC policies beyond capability flags.
+- Automatic background job worker loop / distributed queue locking (`FOR UPDATE SKIP LOCKED`) for concurrent multi-worker dequeue.
+- Full dynamic OpenAPI generation covering module actions and intake bindings.
+- Direct dependency on `go.laravel.com` runtime (standalone binary currently serves pure `net/http`; host apps mount via `pkg/mount`).
+- Live PostgreSQL / MariaDB CI service containers (dialect contracts run in unit tests; live suites require `FASTYGO_TEST_*_DSN` + `FASTYGO_TEST_ALLOW_TRUNCATE=1`).

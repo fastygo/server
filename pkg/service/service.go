@@ -24,11 +24,10 @@ type CoreService struct {
 	jobs      ports.JobQueue
 	gate      entity.Gate
 
-	mu       sync.RWMutex
-	models   map[string]entity.Model                       // datasetID -> parsed Entity v3 model
-	bindings map[string]map[string]domain.MutationBinding  // datasetID -> bindingName -> binding
-	modules  map[string]ports.Module
-	actions  map[string]registeredAction
+	mu      sync.RWMutex
+	models  map[string]entity.Model // entityFingerprint -> parsed Entity v3 model
+	modules map[string]ports.Module
+	actions map[string]registeredAction
 }
 
 type registeredAction struct {
@@ -52,7 +51,6 @@ func NewCoreService(
 		jobs:      jobs,
 		gate:      entity.NewGate(),
 		models:    make(map[string]entity.Model),
-		bindings:  make(map[string]map[string]domain.MutationBinding),
 		modules:   make(map[string]ports.Module),
 		actions:   make(map[string]registeredAction),
 	}
@@ -122,6 +120,17 @@ func (s *CoreService) ModuleMCPTools() []ports.MCPToolSpec {
 // Jobs exposes the JobQueue port for attached modules and background workers.
 func (s *CoreService) Jobs() ports.JobQueue { return s.jobs }
 
+// WithinTx executes fn inside a store transaction when the configured store implements ports.Transactor.
+func (s *CoreService) WithinTx(ctx context.Context, fn func(txCtx context.Context) error) error {
+	if tx, ok := s.records.(ports.Transactor); ok {
+		return tx.WithinTx(ctx, fn)
+	}
+	if tx, ok := s.datasets.(ports.Transactor); ok {
+		return tx.WithinTx(ctx, fn)
+	}
+	return fn(ctx)
+}
+
 // CreateDataset creates or updates a Dataset and optionally binds an Entity v3 model.
 func (s *CoreService) CreateDataset(ctx context.Context, p domain.Principal, ds domain.Dataset) (domain.Dataset, error) {
 	if err := requireCap(p, domain.CapSchemaWrite); err != nil {
@@ -137,7 +146,7 @@ func (s *CoreService) CreateDataset(ctx context.Context, p domain.Principal, ds 
 			return domain.Dataset{}, err
 		}
 		s.mu.Lock()
-		s.models[ds.ID] = model
+		s.models[fp] = model
 		s.mu.Unlock()
 		return s.datasets.GetDataset(ctx, ds.ID)
 	}
@@ -158,32 +167,34 @@ func (s *CoreService) SetDatasetSchema(ctx context.Context, p domain.Principal, 
 	if err := requireCap(p, domain.CapSchemaWrite); err != nil {
 		return domain.Dataset{}, err
 	}
-	ds, err := s.datasets.GetDataset(ctx, datasetID)
+	var result domain.Dataset
+	err := s.WithinTx(ctx, func(txCtx context.Context) error {
+		ds, err := s.datasets.GetDataset(txCtx, datasetID)
+		if err != nil {
+			return err
+		}
+		model, fp, err := s.gate.ParseAndValidate(rawModel)
+		if err != nil {
+			return err
+		}
+		ds.EntityModel = rawModel
+		ds.EntityFingerprint = fp
+		if err := s.datasets.SaveDataset(txCtx, ds); err != nil {
+			return err
+		}
+		s.mu.Lock()
+		s.models[fp] = model
+		s.mu.Unlock()
+		result, err = s.datasets.GetDataset(txCtx, datasetID)
+		return err
+	})
 	if err != nil {
 		return domain.Dataset{}, err
 	}
-	model, fp, err := s.gate.ParseAndValidate(rawModel)
-	if err != nil {
-		return domain.Dataset{}, err
-	}
-	ds.EntityModel = rawModel
-	ds.EntityFingerprint = fp
-	if err := s.datasets.SaveDataset(ctx, ds); err != nil {
-		return domain.Dataset{}, err
-	}
-	s.mu.Lock()
-	s.models[datasetID] = model
-	s.mu.Unlock()
-	return s.datasets.GetDataset(ctx, datasetID)
+	return result, nil
 }
 
 func (s *CoreService) getModel(ctx context.Context, datasetID string) (entity.Model, error) {
-	s.mu.RLock()
-	m, ok := s.models[datasetID]
-	s.mu.RUnlock()
-	if ok {
-		return m, nil
-	}
 	ds, err := s.datasets.GetDataset(ctx, datasetID)
 	if err != nil {
 		return entity.Model{}, err
@@ -191,17 +202,25 @@ func (s *CoreService) getModel(ctx context.Context, datasetID string) (entity.Mo
 	if len(ds.EntityModel) == 0 {
 		return entity.Model{}, fmt.Errorf("%w: dataset %q has no bound Entity v3 schema", domain.ErrValidation, datasetID)
 	}
-	m, _, err = s.gate.ParseAndValidate(ds.EntityModel)
+	if ds.EntityFingerprint != "" {
+		s.mu.RLock()
+		m, ok := s.models[ds.EntityFingerprint]
+		s.mu.RUnlock()
+		if ok {
+			return m, nil
+		}
+	}
+	m, fp, err := s.gate.ParseAndValidate(ds.EntityModel)
 	if err != nil {
 		return entity.Model{}, err
 	}
 	s.mu.Lock()
-	s.models[datasetID] = m
+	s.models[fp] = m
 	s.mu.Unlock()
 	return m, nil
 }
 
-// RegisterMutationBinding declares a schema-validated intake endpoint on a dataset.
+// RegisterMutationBinding declares and persists a schema-validated intake endpoint on a dataset.
 func (s *CoreService) RegisterMutationBinding(ctx context.Context, p domain.Principal, datasetID string, b domain.MutationBinding) error {
 	if err := requireCap(p, domain.CapSchemaWrite); err != nil {
 		return err
@@ -216,13 +235,17 @@ func (s *CoreService) RegisterMutationBinding(ctx context.Context, p domain.Prin
 	if _, ok := model.CollectionByName(b.Collection); !ok {
 		return fmt.Errorf("%w: binding references unknown collection %q", domain.ErrValidation, b.Collection)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, ok := s.bindings[datasetID]; !ok {
-		s.bindings[datasetID] = make(map[string]domain.MutationBinding)
-	}
-	s.bindings[datasetID][b.Name] = b
-	return nil
+	return s.WithinTx(ctx, func(txCtx context.Context) error {
+		ds, err := s.datasets.GetDataset(txCtx, datasetID)
+		if err != nil {
+			return err
+		}
+		if ds.Bindings == nil {
+			ds.Bindings = make(map[string]domain.MutationBinding)
+		}
+		ds.Bindings[b.Name] = b
+		return s.datasets.SaveDataset(txCtx, ds)
+	})
 }
 
 func (s *CoreService) ListRecords(ctx context.Context, p domain.Principal, datasetID, collection string) ([]domain.Record, error) {
@@ -340,9 +363,11 @@ func (s *CoreService) SubmitIntake(ctx context.Context, p domain.Principal, data
 	if err := env.Validate(); err != nil {
 		return domain.Record{}, false, err
 	}
-	s.mu.RLock()
-	b, ok := s.bindings[datasetID][bindingName]
-	s.mu.RUnlock()
+	ds, err := s.datasets.GetDataset(ctx, datasetID)
+	if err != nil {
+		return domain.Record{}, false, err
+	}
+	b, ok := ds.Bindings[bindingName]
 	if !ok {
 		return domain.Record{}, false, fmt.Errorf("%w: mutation binding %q not found", domain.ErrNotFound, bindingName)
 	}
@@ -359,24 +384,38 @@ func (s *CoreService) SubmitIntake(ctx context.Context, p domain.Principal, data
 	if err := model.ValidateRecord(b.Collection, env.Payload, false); err != nil {
 		return domain.Record{}, false, err
 	}
-	newRecID := newID("in")
-	if strings.TrimSpace(env.IdempotencyKey) != "" {
-		existingID, exists, err := s.records.RecordIdempotency(ctx, datasetID, bindingName+":"+env.IdempotencyKey, newRecID)
+	var out domain.Record
+	var duplicate bool
+	err = s.WithinTx(ctx, func(txCtx context.Context) error {
+		newRecID := newID("in")
+		if strings.TrimSpace(env.IdempotencyKey) != "" {
+			existingID, exists, err := s.records.RecordIdempotency(txCtx, datasetID, bindingName+":"+env.IdempotencyKey, newRecID)
+			if err != nil {
+				return err
+			}
+			if exists {
+				rec, err := s.records.GetRecord(txCtx, datasetID, b.Collection, existingID)
+				if err != nil {
+					return err
+				}
+				out = rec
+				duplicate = true
+				return nil
+			}
+		}
+		rec, err := s.records.CreateRecord(txCtx, domain.Record{
+			ID:         newRecID,
+			DatasetID:  datasetID,
+			Collection: b.Collection,
+			Data:       env.Payload,
+		})
 		if err != nil {
-			return domain.Record{}, false, err
+			return err
 		}
-		if exists {
-			rec, err := s.records.GetRecord(ctx, datasetID, b.Collection, existingID)
-			return rec, true, err
-		}
-	}
-	rec, err := s.records.CreateRecord(ctx, domain.Record{
-		ID:         newRecID,
-		DatasetID:  datasetID,
-		Collection: b.Collection,
-		Data:       env.Payload,
+		out = rec
+		return nil
 	})
-	return rec, false, err
+	return out, duplicate, err
 }
 
 // ExecuteAction dispatches a registered Module non-CRUD action with capability enforcement.
