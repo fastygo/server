@@ -12,6 +12,7 @@ Architecture Decision Records (ADRs) and Service Level Objectives (SLOs) for `fa
 - [ADR-0006: Secondary and Unique Record Indexes](./ADR-0006-record-indexes.md)
 - [ADR-0007: Transactional Outbox Dispatcher](./ADR-0007-outbox-dispatcher.md)
 - [ADR-0008: Dataset Module Mounts and Write Guards](./ADR-0008-module-mounts.md)
+- [ADR-0009: Paginated and Filtered Queries](./ADR-0009-paginated-queries.md)
 - [SLO: Service Level Objectives & Verification Gates](./SLO.md)
 
 ## Non-Goals

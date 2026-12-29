@@ -34,6 +34,11 @@ type IndexStore interface {
 	LookupIndex(ctx context.Context, datasetID, collection, name, key string) ([]domain.Record, error)
 }
 
+// QueryStore runs paginated, filtered record queries.
+type QueryStore interface {
+	QueryRecords(ctx context.Context, datasetID, collection string, q domain.Query) (domain.Page, error)
+}
+
 // SnapshotStore exports full/delta snapshots (with tombstones) and applies them atomically.
 type SnapshotStore interface {
 	ExportSnapshot(ctx context.Context, datasetID string, sinceRevision int64) (domain.Snapshot, error)

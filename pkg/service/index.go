@@ -19,8 +19,10 @@ func (s *CoreService) indexStore() (ports.IndexStore, error) {
 
 // DatasetModel returns the parsed Entity v3 model bound to a dataset.
 func (s *CoreService) DatasetModel(ctx context.Context, p domain.Principal, datasetID string) (entity.Model, error) {
-	if err := requireOn(p, datasetID, domain.CapSchemaRead); err != nil {
-		return entity.Model{}, err
+	if _, inAction := scopeOf(ctx, datasetID); !inAction {
+		if err := requireOn(p, datasetID, domain.CapSchemaRead); err != nil {
+			return entity.Model{}, err
+		}
 	}
 	return s.getModel(ctx, datasetID)
 }
@@ -34,6 +36,9 @@ func (s *CoreService) EnsureIndex(ctx context.Context, p domain.Principal, datas
 }
 
 func (s *CoreService) ensureIndex(ctx context.Context, datasetID string, spec domain.IndexSpec) error {
+	if err := spec.Validate(); err != nil {
+		return err
+	}
 	is, err := s.indexStore()
 	if err != nil {
 		return err

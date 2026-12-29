@@ -76,6 +76,7 @@ func (h *Handler) dispatch(ctx context.Context, p domain.Principal, req rpcReque
 		tools := []map[string]string{
 			{"name": "datasets.list", "description": "List datasets"},
 			{"name": "records.list", "description": "List records in a dataset collection (PII-safe)"},
+			{"name": "records.query", "description": "Query a filtered page of records (PII-safe)"},
 			{"name": "records.create", "description": "Create a validated Entity v3 record"},
 		}
 		for _, mt := range h.svc.ModuleMCPTools() {
@@ -120,6 +121,21 @@ func (h *Handler) callTool(ctx context.Context, p domain.Principal, name string,
 			return nil, &rpcError{Code: -32000, Message: err.Error()}
 		}
 		return map[string]any{"records": rows}, nil
+
+	case "records.query":
+		var in struct {
+			DatasetID  string `json:"datasetId"`
+			Collection string `json:"collection"`
+			domain.Query
+		}
+		if err := json.Unmarshal(args, &in); err != nil {
+			return nil, &rpcError{Code: -32602, Message: "invalid arguments"}
+		}
+		page, err := h.svc.QueryRecords(ctx, p, in.DatasetID, in.Collection, in.Query)
+		if err != nil {
+			return nil, &rpcError{Code: -32000, Message: err.Error()}
+		}
+		return page, nil
 
 	case "records.create":
 		var in struct {

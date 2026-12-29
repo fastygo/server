@@ -13,6 +13,7 @@
 - Secondary and unique record indexes (`ports.IndexStore`) with normalization and partial filters on memory and SQL drivers.
 - Transactional outbox dispatcher (`pkg/outbox`) with leases, idempotency keys, backoff retries, and dead letters.
 - Dataset module mounts (`MountModule`) with schema compatibility checks and write guards against generic CRUD bypass.
+- Keyset pagination and filtered queries (`QueryRecords`, REST query parameters, MCP `records.query`) backed by record indexes.
 
 ## Planned / Not Yet Implemented
 - Automatic background job worker loop / distributed queue locking (`FOR UPDATE SKIP LOCKED`) for concurrent multi-worker dequeue.

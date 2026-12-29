@@ -122,6 +122,33 @@ func (h *Handler) registerRoutes() {
 	})
 
 	h.mux.HandleFunc("GET "+bp+"/datasets/{dataset}/collections/{collection}/records", func(w http.ResponseWriter, r *http.Request) {
+		params := r.URL.Query()
+		if len(params) > 0 {
+			q := domain.Query{Cursor: params.Get("cursor")}
+			if raw := params.Get("limit"); raw != "" {
+				n, err := strconv.Atoi(raw)
+				if err != nil {
+					writeErr(w, domain.ErrValidation)
+					return
+				}
+				q.Limit = n
+			}
+			for k, v := range params {
+				if field, ok := strings.CutPrefix(k, "filter."); ok {
+					if q.Filter == nil {
+						q.Filter = map[string]string{}
+					}
+					q.Filter[field] = v[0]
+				}
+			}
+			page, err := h.svc.QueryRecords(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("collection"), q)
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, page)
+			return
+		}
 		rows, err := h.svc.ListRecords(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("collection"))
 		if err != nil {
 			writeErr(w, err)
@@ -180,6 +207,19 @@ func (h *Handler) registerRoutes() {
 			return
 		}
 		writeJSON(w, http.StatusOK, tb)
+	})
+
+	h.mux.HandleFunc("POST "+bp+"/datasets/{dataset}/indexes", func(w http.ResponseWriter, r *http.Request) {
+		var spec domain.IndexSpec
+		if err := json.NewDecoder(r.Body).Decode(&spec); err != nil {
+			writeErr(w, domain.ErrValidation)
+			return
+		}
+		if err := h.svc.EnsureIndex(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), spec); err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, spec)
 	})
 
 	h.mux.HandleFunc("POST "+bp+"/datasets/{dataset}/actions/{action}", func(w http.ResponseWriter, r *http.Request) {
