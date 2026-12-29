@@ -64,4 +64,4 @@ Snapshots and deltas replicate one dataset between replicas. An incoming record 
 
 SQL drivers share `pkg/store/sqlstore`. Writers are serialized per dataset. A transaction that declares no datasets with `ports.WithDatasets` locks the whole database. Job consumers claim rows with `SKIP LOCKED` outside that lock, and snapshot exports read a consistent database snapshot. PostgreSQL and MariaDB support several processes on one database. MariaDB record IDs are case-insensitive and limited to 63 characters.
 
-See [capabilities](capabilities.md) for supported features and permissions.
+See [capabilities](capabilities.md) for supported features and permissions, and [performance](performance.md) for measurements.

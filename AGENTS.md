@@ -21,7 +21,7 @@
 - `pkg/outbox`: Leased outbox dispatcher, background worker, and webhooks.
 - `pkg/contract`: Golden contract tests for Entity v3, REST, OpenAPI, and MCP.
 
-See [docs/architecture.md](docs/architecture.md) and [docs/capabilities.md](docs/capabilities.md).
+See [docs/architecture.md](docs/architecture.md), [docs/capabilities.md](docs/capabilities.md), and [docs/performance.md](docs/performance.md).
 
 ## Current Status
 See `IMPLEMENTATION_STATUS.md` for what is implemented, verified, and planned.

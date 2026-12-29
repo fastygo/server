@@ -19,4 +19,4 @@ jobs:
         env:
           FASTYGO_LOAD_TEST: "1"
           GOWORK: "off"
-        run: go test -count=1 -run TestLoad100k -v ./pkg/store/factory
+        run: go test -count=1 -run 'TestLoad' -v ./pkg/store/factory ./pkg/httpapi
