@@ -28,6 +28,7 @@ type CoreService struct {
 	models  map[string]entity.Model // entityFingerprint -> parsed Entity v3 model
 	modules map[string]ports.Module
 	actions map[string]registeredAction
+	mounts  map[string]map[string]ports.ModuleBinding // dataset -> module -> binding
 }
 
 type registeredAction struct {
@@ -54,6 +55,7 @@ func NewCoreService(
 		models:    make(map[string]entity.Model),
 		modules:   make(map[string]ports.Module),
 		actions:   make(map[string]registeredAction),
+		mounts:    make(map[string]map[string]ports.ModuleBinding),
 	}
 }
 
@@ -143,12 +145,22 @@ func (s *CoreService) CreateDataset(ctx context.Context, p domain.Principal, ds 
 			return domain.Dataset{}, err
 		}
 		ds.EntityFingerprint = fp
-		if err := s.datasets.SaveDataset(ctx, ds); err != nil {
+		next, err := s.rebind(ds.ID, model)
+		if err != nil {
 			return domain.Dataset{}, err
 		}
 		s.mu.Lock()
 		s.models[fp] = model
 		s.mu.Unlock()
+		err = s.WithinTx(ctx, func(ctx context.Context) error {
+			if err := s.datasets.SaveDataset(ctx, ds); err != nil {
+				return err
+			}
+			return s.applyRebind(ctx, ds.ID, next)
+		})
+		if err != nil {
+			return domain.Dataset{}, err
+		}
 		return s.datasets.GetDataset(ctx, ds.ID)
 	}
 	if err := s.datasets.SaveDataset(ctx, ds); err != nil {
@@ -188,6 +200,10 @@ func (s *CoreService) SetDatasetSchema(ctx context.Context, p domain.Principal, 
 		if err != nil {
 			return err
 		}
+		next, err := s.rebind(datasetID, model)
+		if err != nil {
+			return err
+		}
 		ds.EntityModel = rawModel
 		ds.EntityFingerprint = fp
 		if err := s.datasets.SaveDataset(txCtx, ds); err != nil {
@@ -196,6 +212,9 @@ func (s *CoreService) SetDatasetSchema(ctx context.Context, p domain.Principal, 
 		s.mu.Lock()
 		s.models[fp] = model
 		s.mu.Unlock()
+		if err := s.applyRebind(txCtx, datasetID, next); err != nil {
+			return err
+		}
 		result, err = s.datasets.GetDataset(txCtx, datasetID)
 		return err
 	})
@@ -325,6 +344,9 @@ func (s *CoreService) CreateRecord(ctx context.Context, p domain.Principal, data
 	if err != nil {
 		return domain.Record{}, err
 	}
+	if data, err = s.guardCreate(ctx, datasetID, collection, data); err != nil {
+		return domain.Record{}, err
+	}
 	if err := model.ValidateRecord(collection, data, false); err != nil {
 		return domain.Record{}, err
 	}
@@ -366,6 +388,9 @@ func (s *CoreService) PatchRecord(ctx context.Context, p domain.Principal, datas
 	if err != nil {
 		return domain.Record{}, err
 	}
+	if err := s.guardPatch(ctx, existing, patch); err != nil {
+		return domain.Record{}, err
+	}
 	merged := make(map[string]any, len(existing.Data)+len(patch))
 	for k, v := range existing.Data {
 		merged[k] = v
@@ -394,6 +419,9 @@ func (s *CoreService) DeleteRecord(ctx context.Context, p domain.Principal, data
 		return domain.Tombstone{}, fmt.Errorf("%w: unknown collection %q", domain.ErrNotFound, collection)
 	}
 	if err := checkPIIWrite(ctx, p, datasetID, col, nil); err != nil {
+		return domain.Tombstone{}, err
+	}
+	if err := s.guardDelete(ctx, datasetID, collection); err != nil {
 		return domain.Tombstone{}, err
 	}
 	return s.records.DeleteRecord(ctx, datasetID, collection, id)
@@ -434,6 +462,9 @@ func (s *CoreService) SubmitIntake(ctx context.Context, p domain.Principal, data
 	}
 	model, err := s.getModel(ctx, datasetID)
 	if err != nil {
+		return domain.Record{}, false, err
+	}
+	if env.Payload, err = s.guardCreate(ctx, datasetID, b.Collection, env.Payload); err != nil {
 		return domain.Record{}, false, err
 	}
 	if err := model.ValidateRecord(b.Collection, env.Payload, false); err != nil {
@@ -486,6 +517,9 @@ func (s *CoreService) ExecuteAction(ctx context.Context, p domain.Principal, dat
 		return nil, fmt.Errorf("%w: unknown action %q", domain.ErrNotFound, fullAction)
 	}
 	if err := requireOn(p, datasetID, act.cap); err != nil {
+		return nil, err
+	}
+	if err := s.checkAction(ctx, datasetID, act.module); err != nil {
 		return nil, err
 	}
 	// Mutating actions work on complete records so business rules stay correct;
