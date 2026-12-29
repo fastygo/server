@@ -14,9 +14,9 @@
 - Transactional outbox dispatcher (`pkg/outbox`) with leases, idempotency keys, backoff retries, and dead letters.
 - Dataset module mounts (`MountModule`) with schema compatibility checks and write guards against generic CRUD bypass.
 - Keyset pagination and filtered queries (`QueryRecords`, REST query parameters, MCP `records.query`) backed by record indexes.
+- Background job worker (`outbox.Worker`) with signed webhook delivery and dead-job administration.
 
 ## Planned / Not Yet Implemented
-- Automatic background job worker loop / distributed queue locking (`FOR UPDATE SKIP LOCKED`) for concurrent multi-worker dequeue.
 - Full dynamic OpenAPI generation covering module actions and intake bindings.
 - Direct dependency on `go.laravel.com` runtime (standalone binary currently serves pure `net/http`; host apps mount via `pkg/mount`).
 - Live PostgreSQL / MariaDB CI service containers (dialect contracts run in unit tests; live suites require `FASTYGO_TEST_*_DSN` + `FASTYGO_TEST_ALLOW_TRUNCATE=1`).

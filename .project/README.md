@@ -13,6 +13,7 @@ Architecture Decision Records (ADRs) and Service Level Objectives (SLOs) for `fa
 - [ADR-0007: Transactional Outbox Dispatcher](./ADR-0007-outbox-dispatcher.md)
 - [ADR-0008: Dataset Module Mounts and Write Guards](./ADR-0008-module-mounts.md)
 - [ADR-0009: Paginated and Filtered Queries](./ADR-0009-paginated-queries.md)
+- [ADR-0010: Background Job Worker](./ADR-0010-job-worker.md)
 - [SLO: Service Level Objectives & Verification Gates](./SLO.md)
 
 ## Non-Goals

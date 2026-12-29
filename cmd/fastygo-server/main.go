@@ -10,11 +10,14 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/httpapi"
+	"github.com/fastygo/server/pkg/outbox"
+	"github.com/fastygo/server/pkg/ports"
 	"github.com/fastygo/server/pkg/service"
 	"github.com/fastygo/server/pkg/store/factory"
 	"github.com/fastygo/server/pkg/store/migrate"
@@ -33,6 +36,8 @@ func main() {
 	dsn := flag.String("dsn", os.Getenv("FASTYGO_SERVER_DSN"), "Store DSN (memory://, sqlite://..., postgres://..., mariadb://...)")
 	offline := flag.Bool("offline", true, "Run in local single-user offline mode")
 	credsFile := flag.String("credentials", os.Getenv("FASTYGO_SERVER_CREDENTIALS"), "JSON file with bearer credentials and dataset grants")
+	webhook := flag.String("webhook", os.Getenv("FASTYGO_SERVER_WEBHOOK_URL"), "URL that receives queued jobs")
+	topics := flag.String("webhook-topics", os.Getenv("FASTYGO_SERVER_WEBHOOK_TOPICS"), "Comma-separated job topics delivered to the webhook")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -51,6 +56,18 @@ func main() {
 	}
 	h := httpapi.NewHandler(svc, cfg)
 
+	workerDone := make(chan struct{})
+	worker, err := newWorker(st, *webhook, *topics, os.Getenv("FASTYGO_SERVER_WEBHOOK_SECRET"))
+	if err != nil {
+		log.Fatalf("worker config: %v", err)
+	}
+	go func() {
+		defer close(workerDone)
+		if worker != nil {
+			worker.Run(ctx)
+		}
+	}()
+
 	srv := &http.Server{
 		Addr:              *listen,
 		Handler:           h,
@@ -68,6 +85,29 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(shutdownCtx)
+	<-workerDone
+}
+
+func newWorker(q ports.JobQueue, url, topics, secret string) (*outbox.Worker, error) {
+	if url == "" {
+		return nil, nil
+	}
+	d, err := outbox.NewDispatcher(q, outbox.Config{})
+	if err != nil {
+		return nil, err
+	}
+	h := outbox.Webhook(nil, url, []byte(secret))
+	count := 0
+	for _, t := range strings.Split(topics, ",") {
+		if t = strings.TrimSpace(t); t != "" {
+			d.Handle(t, h)
+			count++
+		}
+	}
+	if count == 0 {
+		return nil, fmt.Errorf("webhook requires at least one topic")
+	}
+	return &outbox.Worker{Dispatcher: d, Concurrency: 2, OnError: func(err error) { log.Printf("worker: %v", err) }}, nil
 }
 
 func authConfig(basePath string, offline bool, token, grants, credsFile string) (httpapi.Config, error) {
