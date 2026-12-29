@@ -31,6 +31,7 @@
 - Job claims use `FOR UPDATE SKIP LOCKED` on PostgreSQL and MariaDB and do not wait for data writers.
 - Consistent snapshot export through a read-only `REPEATABLE READ` transaction that does not block writers.
 - Opt-in HTTP API and concurrent dataset load tests (`TestLoadHTTP`, `TestLoadConcurrentDatasets`) with results in `docs/performance.md`.
+- Startup check for missing module mounts (`mount.CheckMounts`, `CoreService.MissingMounts`) and opt-in enforcement with `CoreService.RequireMounts`.
 
 ## Planned / Not Yet Implemented
 - Direct dependency on `go.laravel.com` runtime (standalone binary currently serves pure `net/http`; host apps mount via `pkg/mount`).

@@ -59,9 +59,16 @@ func TestCMSAndCRMOnOneServer(t *testing.T) {
 		}
 	}
 	mounts := map[string][]string{"site": {"cms"}, "sales": {"crm"}}
+	if err := mount.CheckMounts(ctx, svc); err == nil {
+		t.Fatal("unmounted modules were not reported")
+	}
 	if err := mount.MountModules(ctx, svc, mounts); err != nil {
 		t.Fatal(err)
 	}
+	if err := mount.CheckMounts(ctx, svc); err != nil {
+		t.Fatal(err)
+	}
+	svc.RequireMounts()
 	if err := mount.MountModules(ctx, svc, map[string][]string{"site": {"crm"}}); err == nil {
 		t.Fatal("crm mounted on an incompatible schema")
 	}

@@ -15,6 +15,7 @@
 | Transactional outbox events | Yes | Content events | Promotion events |
 | Write guards when mounted | Enforces | Status, slug, revisions | Stage, pipeline, audit |
 | Schema compatibility check | Enforces | Yes | Yes |
+| Startup mount check | Enforces when enabled | Checked | Checked |
 | Presets | No | site | sales, support, inbox |
 
 ## Storage drivers

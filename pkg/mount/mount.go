@@ -3,7 +3,9 @@ package mount
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/httpapi"
@@ -16,7 +18,11 @@ type MuxRegistrar interface {
 }
 
 // Mount attaches fastygo/server's standard http.Handler onto any host router (SSR starter, CMS, CRM).
+// It logs a warning for compatible modules that were not mounted with MountModules.
 func Mount(mux MuxRegistrar, svc *service.CoreService, cfg httpapi.Config) *httpapi.Handler {
+	if err := CheckMounts(context.Background(), svc); err != nil {
+		slog.Warn("fastygo: unmounted modules run without indexes and write guards", "error", err)
+	}
 	h := httpapi.NewHandler(svc, cfg)
 	mux.Handle("/", h)
 	return h
@@ -33,4 +39,21 @@ func MountModules(ctx context.Context, svc *service.CoreService, mounts map[stri
 		}
 	}
 	return nil
+}
+
+// CheckMounts fails when a registered dataset module is compatible with a dataset but not mounted on it.
+// Hosts call it at startup after MountModules.
+func CheckMounts(ctx context.Context, svc *service.CoreService) error {
+	missing, err := svc.MissingMounts(ctx)
+	if err != nil {
+		return err
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	pairs := make([]string, len(missing))
+	for i, m := range missing {
+		pairs[i] = m.Module + " on " + m.DatasetID
+	}
+	return fmt.Errorf("%w: modules not mounted: %s", domain.ErrValidation, strings.Join(pairs, ", "))
 }

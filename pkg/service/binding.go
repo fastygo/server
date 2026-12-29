@@ -191,9 +191,13 @@ func (s *CoreService) checkAction(ctx context.Context, datasetID, module string)
 	s.mu.RLock()
 	_, mounted := s.mounts[datasetID][module]
 	dm, ok := s.modules[module].(ports.DatasetModule)
+	required := s.requireMounts
 	s.mu.RUnlock()
 	if mounted || !ok {
 		return nil
+	}
+	if required {
+		return notMounted(datasetID, module)
 	}
 	model, err := s.getModel(ctx, datasetID)
 	if err != nil {

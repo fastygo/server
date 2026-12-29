@@ -30,6 +30,8 @@ type CoreService struct {
 	modules map[string]ports.Module
 	actions map[string]registeredAction
 	mounts  map[string]map[string]ports.ModuleBinding // dataset -> module -> binding
+
+	requireMounts bool
 }
 
 type registeredAction struct {
