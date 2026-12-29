@@ -129,6 +129,7 @@ func RunConcurrencySuite(t *testing.T, a, b ports.Store) {
 	}
 
 	runScopedConcurrency(t, a, b, parallel)
+	runExportConsistency(t, a, b)
 
 	// Identifier limits shared by every driver.
 	long := strings.Repeat("x", 63)

@@ -31,7 +31,7 @@ func whileWriterHeld(t *testing.T, a ports.Store, name string, fn func(ctx conte
 	}
 }
 
-// RunNonBlockingSuite checks that queue claims ignore the writer lock.
+// RunNonBlockingSuite checks that queue claims and snapshot exports ignore the writer lock.
 // It needs a database with row-level locking.
 func RunNonBlockingSuite(t *testing.T, a, b ports.Store) {
 	t.Helper()
@@ -59,6 +59,16 @@ func RunNonBlockingSuite(t *testing.T, a, b ports.Store) {
 			return err
 		}
 		_, _, err = q.Dequeue(ctx)
+		return err
+	})
+	must(t, a.SaveDataset(ctx, domain.Dataset{ID: "nb", Name: "nb", EntityFingerprint: "3:abcdef1234567890"}))
+	_, err := a.CreateRecord(ctx, domain.Record{ID: "r", DatasetID: "nb", Collection: "c", Data: map[string]any{}})
+	must(t, err)
+	whileWriterHeld(t, a, "snapshot export", func(ctx context.Context) error {
+		snap, err := b.ExportSnapshot(ctx, "nb", 0)
+		if err == nil && (snap.Revision != 1 || len(snap.Collections["c"]) != 1) {
+			t.Errorf("unexpected snapshot: %+v", snap)
+		}
 		return err
 	})
 }

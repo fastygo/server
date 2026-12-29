@@ -508,13 +508,20 @@ func (s *Store) RecordIdempotency(ctx context.Context, datasetID, key, recordID 
 // --- SnapshotStore ---
 
 func (s *Store) ExportSnapshot(ctx context.Context, datasetID string, sinceRevision int64) (domain.Snapshot, error) {
-	var snap domain.Snapshot
-	err := s.datasetTx(ctx, func(ctx context.Context) error {
-		var err error
-		snap, err = s.exportSnapshot(ctx, datasetID, sinceRevision)
-		return err
-	}, datasetID)
-	return snap, err
+	if inTx(ctx) {
+		return s.exportSnapshot(ctx, datasetID, sinceRevision)
+	}
+	// A read-only transaction at snapshot isolation sees one consistent state without blocking writers.
+	opts := &sql.TxOptions{ReadOnly: true}
+	if s.rowLocks() {
+		opts.Isolation = sql.LevelRepeatableRead
+	}
+	tx, err := s.db.BeginTx(ctx, opts)
+	if err != nil {
+		return domain.Snapshot{}, err
+	}
+	defer tx.Rollback()
+	return s.exportSnapshot(context.WithValue(ctx, txKey{}, tx), datasetID, sinceRevision)
 }
 
 func (s *Store) exportSnapshot(ctx context.Context, datasetID string, sinceRevision int64) (domain.Snapshot, error) {

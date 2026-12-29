@@ -3,6 +3,7 @@ package storetest
 import (
 	"context"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -88,4 +89,30 @@ func runScopedConcurrency(t *testing.T, a, b ports.Store, parallel func(int, fun
 	if count != 16 {
 		t.Fatalf("claimed %d jobs", count)
 	}
+}
+
+// runExportConsistency checks that exports taken during writes match their revision.
+func runExportConsistency(t *testing.T, a, b ports.Store) {
+	ctx := context.Background()
+	must(t, a.SaveDataset(ctx, domain.Dataset{ID: "export", Name: "export", EntityFingerprint: "3:abcdef1234567890"}))
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := range 30 {
+			if _, err := a.CreateRecord(ctx, domain.Record{ID: fmt.Sprint(i), DatasetID: "export", Collection: "c", Data: map[string]any{}}); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	}()
+	for range 20 {
+		snap, err := b.ExportSnapshot(ctx, "export", 0)
+		must(t, err)
+		if int64(len(snap.Collections["c"])) != snap.Revision {
+			t.Errorf("inconsistent export: revision %d with %d records", snap.Revision, len(snap.Collections["c"]))
+			break
+		}
+	}
+	wg.Wait()
 }

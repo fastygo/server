@@ -21,6 +21,7 @@ Architecture Decision Records (ADRs) and Service Level Objectives (SLOs) for `fa
 - [ADR-0015: Required Transactions for Business Operations](./ADR-0015-required-transactions.md)
 - [ADR-0016: Per-Dataset Write Locking](./ADR-0016-per-dataset-locking.md)
 - [ADR-0017: Job Claims Independent of the Writer Lock](./ADR-0017-lock-free-job-claims.md)
+- [ADR-0018: Snapshot Export at Snapshot Isolation](./ADR-0018-snapshot-export-isolation.md)
 - [SLO: Service Level Objectives & Verification Gates](./SLO.md)
 
 ## Non-Goals

@@ -29,6 +29,7 @@
 - `CoreService.Atomic` fails closed with `ErrTransactionRequired` when the store has no `ports.Transactor`; intake retries recover on non-transactional adapters.
 - Per-dataset write locking on PostgreSQL and MariaDB (`ports.WithDatasets`), with sorted lock order for multi-dataset transactions.
 - Job claims use `FOR UPDATE SKIP LOCKED` on PostgreSQL and MariaDB and do not wait for data writers.
+- Consistent snapshot export through a read-only `REPEATABLE READ` transaction that does not block writers.
 
 ## Planned / Not Yet Implemented
 - Direct dependency on `go.laravel.com` runtime (standalone binary currently serves pure `net/http`; host apps mount via `pkg/mount`).
