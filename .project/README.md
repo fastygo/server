@@ -9,6 +9,7 @@ Architecture Decision Records (ADRs) and Service Level Objectives (SLOs) for `fa
 - [ADR-0003: Unified API, MCP Surface & Capability Governance](./ADR-0003-api-mcp-and-capabilities.md)
 - [ADR-0004: SQL Storage, Dialect Contracts & Cross-Driver Migration](./ADR-0004-sql-storage-and-migration.md)
 - [ADR-0005: Dataset-Scoped RBAC](./ADR-0005-dataset-rbac.md)
+- [ADR-0006: Secondary and Unique Record Indexes](./ADR-0006-record-indexes.md)
 - [SLO: Service Level Objectives & Verification Gates](./SLO.md)
 
 ## Non-Goals

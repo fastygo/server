@@ -100,7 +100,10 @@ func (s *Store) Migrate(ctx context.Context) error {
 			return fmt.Errorf("sqlstore(%s) migrate step %d: %w", s.dialect.Name(), i+1, err)
 		}
 	}
-	return s.upgradeSchema(ctx)
+	if err := s.upgradeSchema(ctx); err != nil {
+		return err
+	}
+	return s.createExtensions(ctx)
 }
 
 func (s *Store) upgradeSchema(ctx context.Context) error {
@@ -280,7 +283,7 @@ func (s *Store) saveDataset(ctx context.Context, ds domain.Dataset) error {
 func (s *Store) DeleteDataset(ctx context.Context, id string) error {
 	return s.WithinTx(ctx, func(txCtx context.Context) error {
 		ex := s.conn(txCtx)
-		for _, table := range []string{"fastygo_records", "fastygo_tombstones", "fastygo_idempotency"} {
+		for _, table := range []string{"fastygo_records", "fastygo_tombstones", "fastygo_idempotency", "fastygo_index_defs", "fastygo_index_entries"} {
 			if _, err := ex.ExecContext(txCtx, s.q("DELETE FROM "+table+" WHERE dataset_id = ?"), id); err != nil {
 				return err
 			}
@@ -376,7 +379,7 @@ func (s *Store) CreateRecord(ctx context.Context, rec domain.Record) (domain.Rec
 			return err
 		}
 		created = rec
-		return nil
+		return s.reindex(txCtx, rec)
 	})
 	return created, err
 }
@@ -430,7 +433,7 @@ func (s *Store) UpdateRecord(ctx context.Context, rec domain.Record, expectedVer
 			return fmt.Errorf("%w: concurrent update", domain.ErrVersionConflict)
 		}
 		updated = rec
-		return nil
+		return s.reindex(txCtx, rec)
 	})
 	return updated, err
 }
@@ -465,7 +468,7 @@ func (s *Store) DeleteRecord(ctx context.Context, datasetID, collection, id stri
 		); err != nil {
 			return err
 		}
-		return nil
+		return s.dropEntries(txCtx, datasetID, collection, id)
 	})
 	return tb, err
 }
@@ -634,6 +637,9 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 			}
 		}
 
+		if err := s.reindexSnapshot(txCtx, snap); err != nil {
+			return err
+		}
 		nextRev := currentRev
 		if snap.Revision > nextRev {
 			nextRev = snap.Revision

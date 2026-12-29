@@ -25,6 +25,14 @@ type RecordStore interface {
 	RecordIdempotency(ctx context.Context, datasetID, key, recordID string) (existingRecordID string, alreadyExists bool, err error)
 }
 
+// IndexStore maintains secondary and unique indexes over record fields.
+// Indexed lookups return records ordered by ID.
+type IndexStore interface {
+	EnsureIndex(ctx context.Context, datasetID string, spec domain.IndexSpec) error
+	GetIndex(ctx context.Context, datasetID, collection, name string) (domain.IndexSpec, error)
+	LookupIndex(ctx context.Context, datasetID, collection, name, key string) ([]domain.Record, error)
+}
+
 // SnapshotStore exports full/delta snapshots (with tombstones) and applies them atomically.
 type SnapshotStore interface {
 	ExportSnapshot(ctx context.Context, datasetID string, sinceRevision int64) (domain.Snapshot, error)

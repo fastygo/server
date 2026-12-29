@@ -1,0 +1,197 @@
+package sqlstore
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/fastygo/server/pkg/domain"
+	"github.com/fastygo/server/pkg/ports"
+)
+
+var _ ports.IndexStore = (*Store)(nil)
+
+const recordCols = "r.id, r.dataset_id, r.collection, r.version, r.revision, r.data_json, r.created_at, r.updated_at"
+
+func (s *Store) EnsureIndex(ctx context.Context, datasetID string, spec domain.IndexSpec) error {
+	if err := spec.Validate(); err != nil {
+		return err
+	}
+	return s.WithinTx(ctx, func(ctx context.Context) error {
+		if _, err := s.GetDataset(ctx, datasetID); err != nil {
+			return err
+		}
+		existing, err := s.GetIndex(ctx, datasetID, spec.Collection, spec.Name)
+		if err == nil && existing.Equal(spec) {
+			return nil
+		}
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return err
+		}
+		ex := s.conn(ctx)
+		for _, table := range []string{"fastygo_index_defs", "fastygo_index_entries"} {
+			if _, err := ex.ExecContext(ctx, s.q("DELETE FROM "+table+" WHERE dataset_id = ? AND collection = ? AND name = ?"),
+				datasetID, spec.Collection, spec.Name); err != nil {
+				return err
+			}
+		}
+		raw, _ := json.Marshal(spec)
+		if _, err := ex.ExecContext(ctx, s.q("INSERT INTO fastygo_index_defs (dataset_id, collection, name, spec_json) VALUES (?, ?, ?, ?)"),
+			datasetID, spec.Collection, spec.Name, string(raw)); err != nil {
+			return err
+		}
+		recs, err := s.ListRecords(ctx, datasetID, spec.Collection)
+		if err != nil {
+			return err
+		}
+		for _, rec := range recs {
+			if err := s.insertEntry(ctx, spec, rec); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (s *Store) GetIndex(ctx context.Context, datasetID, collection, name string) (domain.IndexSpec, error) {
+	var raw string
+	err := s.conn(ctx).QueryRowContext(ctx, s.q("SELECT spec_json FROM fastygo_index_defs WHERE dataset_id = ? AND collection = ? AND name = ?"),
+		datasetID, collection, name).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.IndexSpec{}, fmt.Errorf("%w: index %q", domain.ErrNotFound, name)
+	}
+	if err != nil {
+		return domain.IndexSpec{}, err
+	}
+	var spec domain.IndexSpec
+	err = json.Unmarshal([]byte(raw), &spec)
+	return spec, err
+}
+
+func (s *Store) LookupIndex(ctx context.Context, datasetID, collection, name, key string) ([]domain.Record, error) {
+	return s.queryRecords(ctx, "SELECT "+recordCols+` FROM fastygo_index_entries e
+		JOIN fastygo_records r ON r.dataset_id = e.dataset_id AND r.collection = e.collection AND r.id = e.record_id
+		WHERE e.dataset_id = ? AND e.collection = ? AND e.name = ? AND e.idx_key = ?
+		ORDER BY r.id ASC`, datasetID, collection, name, key)
+}
+
+func (s *Store) queryRecords(ctx context.Context, query string, args ...any) ([]domain.Record, error) {
+	rows, err := s.conn(ctx).QueryContext(ctx, s.q(query), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]domain.Record, 0)
+	for rows.Next() {
+		rec, err := scanRecord(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) indexes(ctx context.Context, datasetID, collection string) ([]domain.IndexSpec, error) {
+	rows, err := s.conn(ctx).QueryContext(ctx, s.q("SELECT spec_json FROM fastygo_index_defs WHERE dataset_id = ? AND collection = ?"), datasetID, collection)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.IndexSpec
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		var spec domain.IndexSpec
+		if err := json.Unmarshal([]byte(raw), &spec); err != nil {
+			return nil, err
+		}
+		out = append(out, spec)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) insertEntry(ctx context.Context, spec domain.IndexSpec, rec domain.Record) error {
+	key, ok := spec.Key(rec.Data)
+	if !ok {
+		return nil
+	}
+	var uniq any
+	if spec.Unique {
+		uniq = key
+	}
+	_, err := s.conn(ctx).ExecContext(ctx, s.q(`INSERT INTO fastygo_index_entries (dataset_id, collection, name, record_id, idx_key, uniq_key)
+		VALUES (?, ?, ?, ?, ?, ?)`), rec.DatasetID, rec.Collection, spec.Name, rec.ID, key, uniq)
+	if s.dialect.IsUniqueViolation(err) {
+		return fmt.Errorf("%w: unique index %q on %q", domain.ErrDuplicate, spec.Name, rec.Collection)
+	}
+	return err
+}
+
+func (s *Store) dropEntries(ctx context.Context, datasetID, collection, id string) error {
+	_, err := s.conn(ctx).ExecContext(ctx, s.q("DELETE FROM fastygo_index_entries WHERE dataset_id = ? AND collection = ? AND record_id = ?"),
+		datasetID, collection, id)
+	return err
+}
+
+func (s *Store) reindex(ctx context.Context, rec domain.Record) error {
+	specs, err := s.indexes(ctx, rec.DatasetID, rec.Collection)
+	if err != nil || len(specs) == 0 {
+		return err
+	}
+	if err := s.dropEntries(ctx, rec.DatasetID, rec.Collection, rec.ID); err != nil {
+		return err
+	}
+	for _, spec := range specs {
+		if err := s.insertEntry(ctx, spec, rec); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// reindexSnapshot rebuilds index entries for every record touched by a snapshot.
+func (s *Store) reindexSnapshot(ctx context.Context, snap domain.Snapshot) error {
+	touched := map[string][]string{}
+	for col, list := range snap.Collections {
+		for _, rec := range list {
+			touched[col] = append(touched[col], rec.ID)
+		}
+	}
+	for _, tb := range snap.Tombstones {
+		touched[tb.Collection] = append(touched[tb.Collection], tb.ID)
+	}
+	for col, ids := range touched {
+		specs, err := s.indexes(ctx, snap.DatasetID, col)
+		if err != nil {
+			return err
+		}
+		if len(specs) == 0 {
+			continue
+		}
+		for _, id := range ids {
+			if err := s.dropEntries(ctx, snap.DatasetID, col, id); err != nil {
+				return err
+			}
+		}
+		for _, id := range ids {
+			rec, err := s.GetRecord(ctx, snap.DatasetID, col, id)
+			if errors.Is(err, domain.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			for _, spec := range specs {
+				if err := s.insertEntry(ctx, spec, rec); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}

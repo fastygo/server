@@ -22,6 +22,7 @@ type Store struct {
 	idempotency map[string]map[string]string                   // dataset -> key -> recordID
 	blobs       map[string][]byte
 	jobs        []domain.Job
+	indexDefs   indexSet
 }
 
 func NewStore() *Store {
@@ -31,6 +32,7 @@ func NewStore() *Store {
 		tombstones:  make(map[string][]domain.Tombstone),
 		idempotency: make(map[string]map[string]string),
 		blobs:       make(map[string][]byte),
+		indexDefs:   make(indexSet),
 	}
 }
 
@@ -103,6 +105,7 @@ func (s *Store) DeleteDataset(ctx context.Context, id string) error {
 	delete(s.records, id)
 	delete(s.tombstones, id)
 	delete(s.idempotency, id)
+	delete(s.indexDefs, id)
 	return nil
 }
 
@@ -154,6 +157,9 @@ func (s *Store) CreateRecord(ctx context.Context, rec domain.Record) (domain.Rec
 	if _, exists := s.records[rec.DatasetID][rec.Collection][rec.ID]; exists {
 		return domain.Record{}, domain.ErrDuplicate
 	}
+	if err := s.checkRecordUnique(rec); err != nil {
+		return domain.Record{}, err
+	}
 	now := time.Now().UTC()
 	ds.Revision++
 	ds.UpdatedAt = now
@@ -199,6 +205,9 @@ func (s *Store) UpdateRecord(ctx context.Context, rec domain.Record, expectedVer
 	}
 	if expectedVersion > 0 && existing.Version != expectedVersion {
 		return domain.Record{}, fmt.Errorf("%w: expected version %d, actual %d", domain.ErrVersionConflict, expectedVersion, existing.Version)
+	}
+	if err := s.checkRecordUnique(rec); err != nil {
+		return domain.Record{}, err
 	}
 	now := time.Now().UTC()
 	ds.Revision++
@@ -371,6 +380,9 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 			kept = append(kept, tb)
 		}
 		nextTbs = kept
+	}
+	if err := s.checkAllUnique(snap.DatasetID, nextCols); err != nil {
+		return err
 	}
 	if snap.Revision > ds.Revision {
 		ds.Revision = snap.Revision

@@ -45,6 +45,7 @@ type memoryState struct {
 	idempotency map[string]map[string]string
 	blobs       map[string][]byte
 	jobs        []domain.Job
+	indexDefs   indexSet
 }
 
 func (s *Store) saveState() memoryState {
@@ -55,6 +56,7 @@ func (s *Store) saveState() memoryState {
 		idempotency: make(map[string]map[string]string, len(s.idempotency)),
 		blobs:       maps.Clone(s.blobs),
 		jobs:        slices.Clone(s.jobs),
+		indexDefs:   s.indexDefs.clone(),
 	}
 	for id, cols := range s.records {
 		cp := make(map[string]map[string]domain.Record, len(cols))
@@ -96,6 +98,7 @@ func (s *Store) WithinTx(ctx context.Context, fn func(context.Context) error) (e
 			s.idempotency = before.idempotency
 			s.blobs = before.blobs
 			s.jobs = before.jobs
+			s.indexDefs = before.indexDefs
 		}
 	}()
 	if err := fn(context.WithValue(ctx, memoryTxKey{}, tx)); err != nil {
