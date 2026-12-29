@@ -1,0 +1,22 @@
+name: Load test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: 100,000 record load test
+        env:
+          FASTYGO_LOAD_TEST: "1"
+          GOWORK: "off"
+        run: go test -count=1 -run TestLoad100k -v ./pkg/store/factory

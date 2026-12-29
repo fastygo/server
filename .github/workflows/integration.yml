@@ -1,0 +1,50 @@
+name: Integration
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check cross-repo token
+        env:
+          TOKEN: ${{ secrets.FASTYGO_CI_TOKEN }}
+        id: token
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::warning::FASTYGO_CI_TOKEN is not set; skipping cross-repo integration tests."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.token.outputs.ok == 'true'
+        uses: actions/checkout@v4
+        with:
+          path: server
+      - if: steps.token.outputs.ok == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: fastygo/cms
+          token: ${{ secrets.FASTYGO_CI_TOKEN }}
+          path: cms
+      - if: steps.token.outputs.ok == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: fastygo/crm
+          token: ${{ secrets.FASTYGO_CI_TOKEN }}
+          path: crm
+      - if: steps.token.outputs.ok == 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+      - if: steps.token.outputs.ok == 'true'
+        run: bash server/scripts/integration.sh

@@ -6,7 +6,8 @@
 ## Repository Rules
 - English-only for code, docs, tests, and commits (enforced by `scripts/push-gate.sh`).
 - Push directly to `main` (no feature branches, no pull requests).
-- Always run `bash scripts/push-gate.sh` before pushing.
+- Always run `bash scripts/push-gate.sh` before pushing. CI runs the same gate with live PostgreSQL and MariaDB.
+- Run `bash scripts/integration.sh` with sibling `cms` and `crm` checkouts after changing public APIs.
 - Never run destructive live DB tests against production DSNs (`FASTYGO_TEST_*_DSN` + `FASTYGO_TEST_ALLOW_TRUNCATE=1` are strictly opt-in).
 
 ## Architecture & Key Packages
