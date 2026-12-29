@@ -13,6 +13,7 @@
 | Sync conflict detection | Yes | Uses core | Uses core |
 | Causal sync with field merge | Yes | Uses core | Uses core |
 | Local change cursor for imported changes | Yes | Uses core | Uses core |
+| Migration of unresolved sync conflicts | Yes | Uses core | Uses core |
 | Indexes and pagination | Yes | Slug, redirect, navigation | Dedupe, timeline, stale scan |
 | Transactional outbox events | Yes | Content events | Promotion events |
 | Write guards when mounted | Enforces | Status, slug, revisions | Stage, pipeline, audit |

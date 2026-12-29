@@ -34,7 +34,9 @@
   1. Copies every `Dataset` and applies its full `Snapshot` (`records` + `tombstones` + `EntityFingerprint`).
   2. Copies all content-addressed `MediaStore` blobs and verifies every `sha256` digest fail-closed.
   3. Optionally transfers `idempotency` keys and pending `JobQueue` entries.
-  4. `Verify(ctx, src, dst, opts)` audits dataset counts, `EntityFingerprint`, record versions/revisions, tombstones, and blob digests.
+  4. Always copies unresolved sync conflicts with both sides, and refuses a dataset whose conflicts the target cannot store.
+  5. `Verify(ctx, src, dst, opts)` audits dataset counts, `EntityFingerprint`, bindings, record versions, revisions, data and ancestry, tombstones, sync conflicts, and blob digests, plus jobs and idempotency keys when selected.
+  6. `Verify` does not compare index definitions (they are not copied; module mounts recreate theirs), dataset names, entity model bodies, or timestamps.
 - Exposed directly in the single binary via `fastygo-server migrate --from <dsn> --to <dsn> [--verify]`.
 
 ## Consequences

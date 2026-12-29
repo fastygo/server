@@ -175,16 +175,16 @@ func runMigrate(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "migrated datasets=%d records=%d tombstones=%d blobs=%d idempotency=%d jobs=%d\n",
-		rep.Datasets, rep.Records, rep.Tombstones, rep.Blobs, rep.IdempotencyKeys, rep.Jobs)
+	fmt.Fprintf(out, "migrated datasets=%d records=%d tombstones=%d blobs=%d idempotency=%d jobs=%d conflicts=%d\n",
+		rep.Datasets, rep.Records, rep.Tombstones, rep.Blobs, rep.IdempotencyKeys, rep.Jobs, rep.Conflicts)
 
 	if *verify {
 		vrep, err := migrate.Verify(ctx, src, dst, opts)
 		if err != nil {
 			return fmt.Errorf("verify: %w", err)
 		}
-		fmt.Fprintf(out, "verified datasets=%d records=%d tombstones=%d blobs=%d idempotency=%d jobs=%d\n",
-			vrep.Datasets, vrep.Records, vrep.Tombstones, vrep.Blobs, vrep.IdempotencyKeys, vrep.Jobs)
+		fmt.Fprintf(out, "verified datasets=%d records=%d tombstones=%d blobs=%d idempotency=%d jobs=%d conflicts=%d\n",
+			vrep.Datasets, vrep.Records, vrep.Tombstones, vrep.Blobs, vrep.IdempotencyKeys, vrep.Jobs, rep.Conflicts)
 	}
 	return nil
 }

@@ -38,6 +38,7 @@ type Report struct {
 	Blobs           int
 	IdempotencyKeys int
 	Jobs            int
+	Conflicts       int
 }
 
 // VerifyReport summarizes a post-migration source vs destination integrity check.
@@ -48,6 +49,7 @@ type VerifyReport struct {
 	Blobs           int
 	IdempotencyKeys int
 	Jobs            int
+	Conflicts       int
 }
 
 type idempotencyMigrator interface {
@@ -59,11 +61,19 @@ type jobLister interface {
 	ListJobs(ctx context.Context) ([]domain.Job, error)
 }
 
-// CopyDataset migrates one dataset (metadata, Entity v3 schema, all records, and tombstones).
+// CopyDataset migrates one dataset (metadata, Entity v3 schema, all records, tombstones, and unresolved sync conflicts).
 func CopyDataset(ctx context.Context, src, dst ports.Store, datasetID string) (Report, error) {
 	ds, err := src.GetDataset(ctx, datasetID)
 	if err != nil {
 		return Report{}, fmt.Errorf("read source dataset %q: %w", datasetID, err)
+	}
+	conflicts, err := conflictsOf(ctx, src, datasetID)
+	if err != nil {
+		return Report{}, err
+	}
+	target, canKeep := dst.(ports.ConflictStore)
+	if len(conflicts) > 0 && !canKeep {
+		return Report{}, fmt.Errorf("%w: dataset %q has %d unresolved sync conflicts and the target cannot store them", domain.ErrValidation, datasetID, len(conflicts))
 	}
 	if err := dst.SaveDataset(ctx, ds); err != nil {
 		return Report{}, fmt.Errorf("write target dataset %q: %w", datasetID, err)
@@ -75,6 +85,11 @@ func CopyDataset(ctx context.Context, src, dst ports.Store, datasetID string) (R
 	if err := dst.ApplySnapshot(domain.WithPreservedRevisions(ctx), snap); err != nil {
 		return Report{}, fmt.Errorf("apply target snapshot %q: %w", datasetID, err)
 	}
+	if len(conflicts) > 0 {
+		if err := target.RecordSyncConflicts(ctx, conflicts); err != nil {
+			return Report{}, fmt.Errorf("copy sync conflicts %q: %w", datasetID, err)
+		}
+	}
 	var recCount int
 	for _, rows := range snap.Collections {
 		recCount += len(rows)
@@ -83,6 +98,7 @@ func CopyDataset(ctx context.Context, src, dst ports.Store, datasetID string) (R
 		Datasets:   1,
 		Records:    recCount,
 		Tombstones: len(snap.Tombstones),
+		Conflicts:  len(conflicts),
 	}, nil
 }
 
@@ -134,6 +150,7 @@ func CopyAllWithOptions(ctx context.Context, src, dst ports.Store, opts Options)
 		total.Datasets += rep.Datasets
 		total.Records += rep.Records
 		total.Tombstones += rep.Tombstones
+		total.Conflicts += rep.Conflicts
 
 		if opts.IncludeIdempotency && srcHasIdem && dstHasIdem {
 			entries, err := srcIdem.ExportIdempotency(ctx, ds.ID)
@@ -173,7 +190,9 @@ func CopyAllWithOptions(ctx context.Context, src, dst ports.Store, opts Options)
 	return total, nil
 }
 
-// Verify compares src and dst fail-closed across datasets, Entity v3 fingerprints, records, tombstones, and blobs.
+// Verify compares src and dst fail-closed across datasets, Entity v3 fingerprints, bindings, records,
+// tombstones, sync conflicts, and the optional tables selected by opts.
+// It does not compare index definitions, dataset names, entity model bodies, or timestamps.
 func Verify(ctx context.Context, src, dst ports.Store, opts Options) (VerifyReport, error) {
 	srcDS, err := src.ListDatasets(ctx)
 	if err != nil {
@@ -224,6 +243,9 @@ func Verify(ctx context.Context, src, dst ports.Store, opts Options) (VerifyRepo
 				if sRows[i].ID != dRows[i].ID || sRows[i].Version != dRows[i].Version || sRows[i].Revision != dRows[i].Revision {
 					return rep, fmt.Errorf("%w: dataset %q record %q metadata mismatch", domain.ErrValidation, ds.ID, sRows[i].ID)
 				}
+				if !sameJSON(sRows[i].Ancestry, dRows[i].Ancestry) {
+					return rep, fmt.Errorf("%w: dataset %q record %q ancestry mismatch", domain.ErrValidation, ds.ID, sRows[i].ID)
+				}
 				sData, errS := json.Marshal(sRows[i].Data)
 				dData, errD := json.Marshal(dRows[i].Data)
 				if errS != nil || errD != nil || !bytes.Equal(sData, dData) {
@@ -237,11 +259,16 @@ func Verify(ctx context.Context, src, dst ports.Store, opts Options) (VerifyRepo
 		}
 		for i := range sSnap.Tombstones {
 			st, dt := sSnap.Tombstones[i], dSnap.Tombstones[i]
-			if st.Collection != dt.Collection || st.ID != dt.ID || st.Revision != dt.Revision || st.Version != dt.Version {
+			if st.Collection != dt.Collection || st.ID != dt.ID || st.Revision != dt.Revision || st.Version != dt.Version || !sameJSON(st.Ancestry, dt.Ancestry) {
 				return rep, fmt.Errorf("%w: dataset %q tombstone mismatch at %s/%s", domain.ErrValidation, ds.ID, st.Collection, st.ID)
 			}
 		}
 		rep.Tombstones += len(sSnap.Tombstones)
+		n, err := verifyConflicts(ctx, src, dst, ds.ID)
+		if err != nil {
+			return rep, err
+		}
+		rep.Conflicts += n
 		rep.Datasets++
 
 		if opts.IncludeIdempotency && srcHasIdem && dstHasIdem {
