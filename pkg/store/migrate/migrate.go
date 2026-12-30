@@ -7,11 +7,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"slices"
 	"time"
 
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/ports"
+	"github.com/fastygo/server/pkg/store"
 )
 
 // Options controls which auxiliary tables are transferred and verified alongside datasets and snapshots.
@@ -103,28 +105,57 @@ func CopyDataset(ctx context.Context, src, dst ports.Store, datasetID string) (R
 }
 
 // CopyMedia transfers every content-addressed blob from src to dst and verifies sha256 integrity.
+// Stores implementing ports.BlobStreamStore are copied as streams.
 func CopyMedia(ctx context.Context, src, dst ports.MediaStore) (int, error) {
 	digests, err := src.ListBlobs(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("list source blobs: %w", err)
 	}
 	for _, digest := range digests {
-		data, err := src.GetBlob(ctx, digest)
-		if err != nil {
-			return 0, fmt.Errorf("read source blob %s: %w", digest, err)
-		}
-		if got := computeDigest(data); got != digest {
-			return 0, fmt.Errorf("%w: source blob %s digest mismatch (computed %s)", domain.ErrValidation, digest, got)
-		}
-		written, err := dst.PutBlob(ctx, data)
-		if err != nil {
-			return 0, fmt.Errorf("write target blob %s: %w", digest, err)
-		}
-		if written != digest {
-			return 0, fmt.Errorf("%w: target blob digest mismatch: want %s got %s", domain.ErrValidation, digest, written)
+		if err := copyBlob(ctx, src, dst, digest); err != nil {
+			return 0, err
 		}
 	}
 	return len(digests), nil
+}
+
+func copyBlob(ctx context.Context, src, dst ports.MediaStore, digest string) error {
+	ss, srcStreams := src.(ports.BlobStreamStore)
+	ds, dstStreams := dst.(ports.BlobStreamStore)
+	if !srcStreams || !dstStreams {
+		data, err := src.GetBlob(ctx, digest)
+		if err != nil {
+			return fmt.Errorf("read source blob %s: %w", digest, err)
+		}
+		if got := computeDigest(data); got != digest {
+			return fmt.Errorf("%w: source blob %s digest mismatch (computed %s)", domain.ErrValidation, digest, got)
+		}
+		written, err := dst.PutBlob(ctx, data)
+		if err != nil {
+			return fmt.Errorf("write target blob %s: %w", digest, err)
+		}
+		if written != digest {
+			return fmt.Errorf("%w: target blob digest mismatch: want %s got %s", domain.ErrValidation, digest, written)
+		}
+		return nil
+	}
+	rc, err := ss.OpenBlob(ctx, digest)
+	if err != nil {
+		return fmt.Errorf("read source blob %s: %w", digest, err)
+	}
+	defer rc.Close()
+	h := sha256.New()
+	written, _, err := ds.PutBlobStream(ctx, io.TeeReader(rc, h))
+	if err != nil {
+		return fmt.Errorf("write target blob %s: %w", digest, err)
+	}
+	if got := store.Digest([sha256.Size]byte(h.Sum(nil))); got != digest {
+		return fmt.Errorf("%w: source blob %s digest mismatch (computed %s)", domain.ErrValidation, digest, got)
+	}
+	if written != digest {
+		return fmt.Errorf("%w: target blob digest mismatch: want %s got %s", domain.ErrValidation, digest, written)
+	}
+	return nil
 }
 
 // CopyAll migrates every dataset and media blob using DefaultOptions.
@@ -308,11 +339,11 @@ func Verify(ctx context.Context, src, dst ports.Store, opts Options) (VerifyRepo
 			if dBlobs[i] != digest {
 				return rep, fmt.Errorf("%w: blob digest mismatch (%s vs %s)", domain.ErrValidation, digest, dBlobs[i])
 			}
-			data, err := dst.GetBlob(ctx, digest)
+			got, err := blobDigest(ctx, dst, digest)
 			if err != nil {
 				return rep, err
 			}
-			if computeDigest(data) != digest {
+			if got != digest {
 				return rep, fmt.Errorf("%w: corrupted target blob %s", domain.ErrValidation, digest)
 			}
 		}
@@ -387,4 +418,25 @@ func jobDigest(j domain.Job) []byte {
 func computeDigest(data []byte) string {
 	sum := sha256.Sum256(data)
 	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// blobDigest computes the digest of a stored blob, streaming it when the store can.
+func blobDigest(ctx context.Context, st ports.MediaStore, digest string) (string, error) {
+	if bs, ok := st.(ports.BlobStreamStore); ok {
+		rc, err := bs.OpenBlob(ctx, digest)
+		if err != nil {
+			return "", err
+		}
+		defer rc.Close()
+		h := sha256.New()
+		if _, err := io.Copy(h, rc); err != nil {
+			return "", err
+		}
+		return store.Digest([sha256.Size]byte(h.Sum(nil))), nil
+	}
+	data, err := st.GetBlob(ctx, digest)
+	if err != nil {
+		return "", err
+	}
+	return computeDigest(data), nil
 }

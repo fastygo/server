@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"sort"
 
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/service"
@@ -32,20 +33,45 @@ type rpcError struct {
 type Handler struct {
 	svc       *service.CoreService
 	principal func(r *http.Request) domain.Principal
+
+	providers []ToolProvider
+	provided  map[string]providedTool
+	err       error
 }
 
-func NewHandler(svc *service.CoreService, principalFn func(r *http.Request) domain.Principal) *Handler {
+// Options are applied in order. Construction errors are reported by Handler.Err;
+// a handler with an error answers every request with a JSON-RPC internal error.
+func NewHandler(svc *service.CoreService, principalFn func(r *http.Request) domain.Principal, opts ...Option) *Handler {
 	if principalFn == nil {
 		principalFn = func(_ *http.Request) domain.Principal {
 			return domain.DefaultAgentPrincipal("mcp-default")
 		}
 	}
-	return &Handler{svc: svc, principal: principalFn}
+	h := &Handler{svc: svc, principal: principalFn}
+	for _, opt := range opts {
+		if err := opt(h); err != nil {
+			h.err = err
+			return h
+		}
+	}
+	h.err = h.registerTools()
+	return h
+}
+
+// NewHandlerWithTools is NewHandler returning the construction error instead of storing it.
+func NewHandlerWithTools(svc *service.CoreService, principalFn func(r *http.Request) domain.Principal, opts ...Option) (*Handler, error) {
+	h := NewHandler(svc, principalFn, opts...)
+	return h, h.err
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if h.err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		writeRPC(w, rpcResponse{JSONRPC: "2.0", Error: &rpcError{Code: -32603, Message: h.err.Error()}})
 		return
 	}
 	var req rpcRequest
@@ -84,13 +110,24 @@ func (h *Handler) dispatch(ctx context.Context, p domain.Principal, req rpcReque
 		}
 		tools := []map[string]any{
 			tool("datasets.list", "List datasets", map[string]any{}),
-			tool("records.list", "List records in a dataset collection (PII-safe)", map[string]any{"datasetId": str, "collection": str}, "datasetId", "collection"),
+			tool("records.list", "List records in a dataset collection (PII-safe)", map[string]any{"datasetId": str, "collection": str,
+				"filters": map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"field": str, "value": str}, "required": []string{"field", "value"}}},
+				"limit": map[string]string{"type": "integer"}, "cursor": str}, "datasetId", "collection"),
 			tool("records.query", "Query a filtered page of records (PII-safe)", map[string]any{"datasetId": str, "collection": str,
 				"filter": obj, "limit": map[string]string{"type": "integer"}, "cursor": str}, "datasetId", "collection"),
 			tool("records.create", "Create a validated Entity v3 record", map[string]any{"datasetId": str, "collection": str, "id": str, "data": obj}, "datasetId", "collection", "data"),
 		}
 		for _, mt := range h.svc.ModuleMCPTools() {
 			tools = append(tools, tool(mt.Name, mt.Description, map[string]any{"datasetId": str, "input": obj}, "datasetId"))
+		}
+		names := make([]string, 0, len(h.provided))
+		for name := range h.provided {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			d := h.provided[name].desc
+			tools = append(tools, map[string]any{"name": d.Name, "description": d.Description, "inputSchema": d.InputSchema})
 		}
 		return map[string]any{"tools": tools}, nil
 
@@ -122,15 +159,28 @@ func (h *Handler) callTool(ctx context.Context, p domain.Principal, name string,
 		var in struct {
 			DatasetID  string `json:"datasetId"`
 			Collection string `json:"collection"`
+			domain.ListQuery
 		}
-		if err := json.Unmarshal(args, &in); err != nil {
-			return nil, &rpcError{Code: -32602, Message: "invalid arguments"}
+		if len(args) > 0 {
+			if err := json.Unmarshal(args, &in); err != nil {
+				return nil, &rpcError{Code: -32602, Message: "invalid arguments"}
+			}
 		}
-		rows, err := h.svc.ListRecords(ctx, p, in.DatasetID, in.Collection)
+		if len(in.Filters) == 0 && in.Cursor == "" && in.Limit == 0 {
+			rows, err := h.svc.ListRecords(ctx, p, in.DatasetID, in.Collection)
+			if err != nil {
+				return nil, &rpcError{Code: -32000, Message: err.Error()}
+			}
+			return map[string]any{"records": rows}, nil
+		}
+		page, err := h.svc.ListRecordsQuery(ctx, p, in.DatasetID, in.Collection, in.ListQuery)
 		if err != nil {
 			return nil, &rpcError{Code: -32000, Message: err.Error()}
 		}
-		return map[string]any{"records": rows}, nil
+		if page.Records == nil {
+			page.Records = []domain.Record{}
+		}
+		return page, nil
 
 	case "records.query":
 		var in struct {
@@ -164,6 +214,9 @@ func (h *Handler) callTool(ctx context.Context, p domain.Principal, name string,
 		return map[string]any{"record": rec}, nil
 
 	default:
+		if t, ok := h.provided[name]; ok {
+			return h.callProvided(ctx, p, t, args)
+		}
 		var in struct {
 			DatasetID string          `json:"datasetId"`
 			Input     json.RawMessage `json:"input"`

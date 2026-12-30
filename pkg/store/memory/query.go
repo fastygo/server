@@ -26,7 +26,7 @@ func (s *Store) QueryRecords(ctx context.Context, datasetID, collection string, 
 	rows := s.records[datasetID][collection]
 	ids := make([]string, 0, len(rows))
 	for id, r := range rows {
-		if id > after && q.Matches(r.Data) {
+		if id > after && q.Matches(r.Data) && domain.InTenant(ctx, datasetID, collection, r.Data) {
 			ids = append(ids, id)
 		}
 	}

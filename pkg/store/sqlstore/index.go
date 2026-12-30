@@ -71,10 +71,13 @@ func (s *Store) GetIndex(ctx context.Context, datasetID, collection, name string
 }
 
 func (s *Store) LookupIndex(ctx context.Context, datasetID, collection, name, key string) ([]domain.Record, error) {
-	return s.queryRecords(ctx, "SELECT "+recordCols+` FROM fastygo_records r
-		WHERE r.dataset_id = ? AND r.collection = ? AND r.id IN (SELECT e.record_id FROM fastygo_index_entries e
-		WHERE e.dataset_id = ? AND e.collection = ? AND e.name = ? AND e.idx_key = ?)
-		ORDER BY r.id ASC`, datasetID, collection, datasetID, collection, name, key)
+	where, args, err := s.andTenant(ctx, `r.dataset_id = ? AND r.collection = ? AND r.id IN (SELECT e.record_id FROM fastygo_index_entries e
+		WHERE e.dataset_id = ? AND e.collection = ? AND e.name = ? AND e.idx_key = ?)`,
+		[]any{datasetID, collection, datasetID, collection, name, key}, datasetID, collection)
+	if err != nil {
+		return nil, err
+	}
+	return s.queryRecords(ctx, "SELECT "+recordCols+" FROM fastygo_records r WHERE "+where+" ORDER BY r.id ASC", args...)
 }
 
 func (s *Store) queryRecords(ctx context.Context, query string, args ...any) ([]domain.Record, error) {

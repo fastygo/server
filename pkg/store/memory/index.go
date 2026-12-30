@@ -66,7 +66,7 @@ func (s *Store) LookupIndex(ctx context.Context, datasetID, collection, name, ke
 		return out, nil
 	}
 	for _, r := range s.records[datasetID][collection] {
-		if k, ok := spec.Key(r.Data); ok && k == key {
+		if k, ok := spec.Key(r.Data); ok && k == key && domain.InTenant(ctx, datasetID, collection, r.Data) {
 			out = append(out, cloneRecord(r))
 		}
 	}

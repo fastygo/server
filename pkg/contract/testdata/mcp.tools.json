@@ -18,8 +18,32 @@
             "collection": {
               "type": "string"
             },
+            "cursor": {
+              "type": "string"
+            },
             "datasetId": {
               "type": "string"
+            },
+            "filters": {
+              "items": {
+                "properties": {
+                  "field": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "field",
+                  "value"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "limit": {
+              "type": "integer"
             }
           },
           "required": [

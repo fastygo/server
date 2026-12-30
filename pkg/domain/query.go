@@ -97,3 +97,46 @@ func FieldIndexName(field string) string {
 func FieldIndex(collection, field string) IndexSpec {
 	return IndexSpec{Name: FieldIndexName(field), Collection: collection, Fields: []string{field}}
 }
+
+// Eq is one equality filter: Field equals Value.
+type Eq struct {
+	Field string `json:"field"`
+	Value string `json:"value"`
+}
+
+// ListQuery selects records whose fields equal every filter, ordered by ID.
+// Unlike Query, a zero Limit returns every matching record.
+type ListQuery struct {
+	Filters []Eq   `json:"filters,omitempty"`
+	Cursor  string `json:"cursor,omitempty"`
+	Limit   int    `json:"limit,omitempty"`
+}
+
+// Query converts lq into the equivalent page Query.
+// all reports that no limit was requested, so every matching record is returned.
+func (lq ListQuery) Query() (q Query, all bool, err error) {
+	if lq.Limit < 0 || lq.Limit > MaxPageSize {
+		return q, false, fmt.Errorf("%w: limit must be between 1 and %d", ErrValidation, MaxPageSize)
+	}
+	q = Query{Cursor: lq.Cursor, Limit: lq.Limit}
+	if len(lq.Filters) > 0 {
+		q.Filter = make(map[string]string, len(lq.Filters))
+		for _, f := range lq.Filters {
+			if prev, dup := q.Filter[f.Field]; dup && prev != f.Value {
+				// Conflicting equalities can never match; keep an impossible value.
+				q.Filter[f.Field] = ""
+				continue
+			}
+			q.Filter[f.Field] = f.Value
+		}
+	}
+	if _, err := q.After(); err != nil {
+		return q, false, err
+	}
+	for f := range q.Filter {
+		if strings.TrimSpace(f) == "" {
+			return q, false, fmt.Errorf("%w: empty filter field", ErrValidation)
+		}
+	}
+	return q, lq.Limit == 0, nil
+}

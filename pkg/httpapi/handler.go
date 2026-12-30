@@ -146,7 +146,14 @@ func (h *Handler) registerRoutes() {
 					q.Filter[field] = v[0]
 				}
 			}
-			page, err := h.svc.QueryRecords(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("collection"), q)
+			lq := domain.ListQuery{Cursor: q.Cursor, Limit: q.Limit}
+			if lq.Limit == 0 {
+				lq.Limit = domain.DefaultPageSize
+			}
+			for _, f := range q.FilterFields() {
+				lq.Filters = append(lq.Filters, domain.Eq{Field: f, Value: q.Filter[f]})
+			}
+			page, err := h.svc.ListRecordsQuery(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("collection"), lq)
 			if err != nil {
 				writeErr(w, err)
 				return

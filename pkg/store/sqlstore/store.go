@@ -1,13 +1,13 @@
 package sqlstore
 
 import (
+	"bytes"
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/fastygo/server/pkg/domain"
@@ -33,6 +33,7 @@ type sqlExecer interface {
 type Store struct {
 	db      *sql.DB
 	dialect Dialect
+	maxBlob atomic.Int64
 }
 
 // New creates a Store and applies idempotent DDL migrations for the dialect.
@@ -305,10 +306,13 @@ func (s *Store) ListRecords(ctx context.Context, datasetID, collection string) (
 	if _, err := s.GetDataset(ctx, datasetID); err != nil {
 		return nil, err
 	}
+	where, args, err := s.andTenant(ctx, "r.dataset_id = ? AND r.collection = ?", []any{datasetID, collection}, datasetID, collection)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := s.conn(ctx).QueryContext(ctx, s.q(
-		`SELECT id, dataset_id, collection, version, revision, data_json, created_at, updated_at
-		 FROM fastygo_records WHERE dataset_id = ? AND collection = ? ORDER BY id ASC`,
-	), datasetID, collection)
+		`SELECT `+recordCols+` FROM fastygo_records r WHERE `+where+` ORDER BY `+s.binary("r.id")+` ASC`,
+	), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -326,10 +330,13 @@ func (s *Store) ListRecords(ctx context.Context, datasetID, collection string) (
 }
 
 func (s *Store) GetRecord(ctx context.Context, datasetID, collection, id string) (domain.Record, error) {
+	where, args, err := s.andTenant(ctx, "r.dataset_id = ? AND r.collection = ? AND r.id = ?", []any{datasetID, collection, id}, datasetID, collection)
+	if err != nil {
+		return domain.Record{}, err
+	}
 	row := s.conn(ctx).QueryRowContext(ctx, s.q(
-		`SELECT id, dataset_id, collection, version, revision, data_json, created_at, updated_at
-		 FROM fastygo_records WHERE dataset_id = ? AND collection = ? AND id = ?`,
-	), datasetID, collection, id)
+		`SELECT `+recordCols+` FROM fastygo_records r WHERE `+where,
+	), args...)
 	rec, err := scanRecord(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Record{}, fmt.Errorf("%w: record %s/%s/%s", domain.ErrNotFound, datasetID, collection, id)
@@ -349,6 +356,9 @@ func (s *Store) CreateRecord(ctx context.Context, rec domain.Record) (domain.Rec
 		ex := s.conn(txCtx)
 		rev, err := bumpDatasetRevisionExec(txCtx, ex, s.dialect, rec.DatasetID)
 		if err != nil {
+			return err
+		}
+		if rec.Data, err = domain.StampTenant(txCtx, rec.DatasetID, rec.Collection, rec.Data); err != nil {
 			return err
 		}
 		now := time.Now().UTC()
@@ -409,6 +419,14 @@ func (s *Store) UpdateRecord(ctx context.Context, rec domain.Record, expectedVer
 		prev, err := s.GetRecord(txCtx, rec.DatasetID, rec.Collection, rec.ID)
 		if err != nil {
 			return err
+		}
+		if scope, ok := domain.TenantScopeFrom(txCtx); ok {
+			field := scope.FieldFor(rec.DatasetID, rec.Collection)
+			if _, present := rec.Data[field]; present || prev.Data[field] != nil {
+				if fmt.Sprint(rec.Data[field]) != fmt.Sprint(prev.Data[field]) {
+					return fmt.Errorf("%w: tenant field %q cannot be changed", domain.ErrValidation, field)
+				}
+			}
 		}
 		currentVersion := prev.Version
 		if currentVersion != expectedVersion {
@@ -740,10 +758,12 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 
 // --- MediaStore ---
 
+// PutBlob stores data. It is a thin wrapper over PutBlobStream.
 func (s *Store) PutBlob(ctx context.Context, data []byte) (string, error) {
-	sum := sha256.Sum256(data)
-	digest := "sha256:" + hex.EncodeToString(sum[:])
-	_, err := s.conn(ctx).ExecContext(ctx, s.q(s.dialect.UpsertMediaBlobSQL()), digest, data, formatTime(time.Now().UTC()))
+	if max := s.maxBlobBytes(); max > 0 && int64(len(data)) > max {
+		return "", fmt.Errorf("%w: limit is %d bytes", domain.ErrBlobTooLarge, max)
+	}
+	digest, _, err := s.PutBlobStream(ctx, bytes.NewReader(data))
 	return digest, err
 }
 

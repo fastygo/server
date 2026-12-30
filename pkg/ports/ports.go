@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"io"
 	"encoding/json"
 	"time"
 
@@ -138,4 +139,19 @@ type Store interface {
 	MediaStore
 	JobQueue
 	Close() error
+}
+
+// RecordLister lists records with equality filters pushed down before pagination.
+// Tenant scopes carried by ctx apply before filters and pagination.
+type RecordLister interface {
+	ListRecordsQuery(ctx context.Context, datasetID, collection string, lq domain.ListQuery) (domain.Page, error)
+}
+
+// BlobStreamStore adds streaming and deletion to MediaStore.
+// DeleteBlob is idempotent: deleting a missing blob returns nil.
+type BlobStreamStore interface {
+	MediaStore
+	PutBlobStream(ctx context.Context, r io.Reader) (digest string, size int64, err error)
+	OpenBlob(ctx context.Context, digest string) (io.ReadCloser, error)
+	DeleteBlob(ctx context.Context, digest string) error
 }

@@ -1,12 +1,12 @@
 package memory
 
 import (
+	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fastygo/server/pkg/domain"
@@ -23,6 +23,7 @@ type Store struct {
 	blobs       map[string][]byte
 	jobs        []queuedJob
 	indexDefs   indexSet
+	maxBlob     atomic.Int64
 	conflicts   map[string]map[string]domain.SyncConflict // dataset -> collection/id
 }
 
@@ -124,7 +125,9 @@ func (s *Store) ListRecords(ctx context.Context, datasetID, collection string) (
 	colMap := s.records[datasetID][collection]
 	out := make([]domain.Record, 0, len(colMap))
 	for _, r := range colMap {
-		out = append(out, cloneRecord(r))
+		if domain.InTenant(ctx, datasetID, collection, r.Data) {
+			out = append(out, cloneRecord(r))
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
@@ -138,7 +141,7 @@ func (s *Store) GetRecord(ctx context.Context, datasetID, collection, id string)
 	defer s.mu.RUnlock()
 	colMap := s.records[datasetID][collection]
 	r, ok := colMap[id]
-	if !ok {
+	if !ok || !domain.InTenant(ctx, datasetID, collection, r.Data) {
 		return domain.Record{}, domain.ErrNotFound
 	}
 	return cloneRecord(r), nil
@@ -156,6 +159,10 @@ func (s *Store) CreateRecord(ctx context.Context, rec domain.Record) (domain.Rec
 	}
 	if _, ok := s.records[rec.DatasetID][rec.Collection]; !ok {
 		s.records[rec.DatasetID][rec.Collection] = make(map[string]domain.Record)
+	}
+	var err error
+	if rec.Data, err = domain.StampTenant(ctx, rec.DatasetID, rec.Collection, rec.Data); err != nil {
+		return domain.Record{}, err
 	}
 	if _, exists := s.records[rec.DatasetID][rec.Collection][rec.ID]; exists {
 		return domain.Record{}, domain.ErrDuplicate
@@ -210,8 +217,14 @@ func (s *Store) UpdateRecord(ctx context.Context, rec domain.Record, expectedVer
 	}
 	colMap := s.records[rec.DatasetID][rec.Collection]
 	existing, ok := colMap[rec.ID]
-	if !ok {
+	if !ok || !domain.InTenant(ctx, rec.DatasetID, rec.Collection, existing.Data) {
 		return domain.Record{}, domain.ErrNotFound
+	}
+	if scope, scoped := domain.TenantScopeFrom(ctx); scoped {
+		field := scope.FieldFor(rec.DatasetID, rec.Collection)
+		if fmt.Sprint(rec.Data[field]) != fmt.Sprint(existing.Data[field]) {
+			return domain.Record{}, fmt.Errorf("%w: tenant field %q cannot be changed", domain.ErrValidation, field)
+		}
 	}
 	if existing.Version != expectedVersion {
 		return domain.Record{}, fmt.Errorf("%w: expected version %d, actual %d", domain.ErrVersionConflict, expectedVersion, existing.Version)
@@ -245,7 +258,7 @@ func (s *Store) DeleteRecord(ctx context.Context, datasetID, collection, id stri
 	}
 	colMap := s.records[datasetID][collection]
 	existing, exists := colMap[id]
-	if !exists {
+	if !exists || !domain.InTenant(ctx, datasetID, collection, existing.Data) {
 		return domain.Tombstone{}, domain.ErrNotFound
 	}
 	delete(colMap, id)
@@ -440,18 +453,10 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 	return nil
 }
 
+// PutBlob stores data. It is a thin wrapper over PutBlobStream.
 func (s *Store) PutBlob(ctx context.Context, data []byte) (string, error) {
-	release := s.enter(ctx)
-	defer release()
-
-	sum := sha256.Sum256(data)
-	digest := "sha256:" + hex.EncodeToString(sum[:])
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	cp := make([]byte, len(data))
-	copy(cp, data)
-	s.blobs[digest] = cp
-	return digest, nil
+	digest, _, err := s.PutBlobStream(ctx, bytes.NewReader(data))
+	return digest, err
 }
 
 func (s *Store) GetBlob(ctx context.Context, digest string) ([]byte, error) {

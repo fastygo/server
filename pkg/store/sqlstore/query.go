@@ -51,6 +51,12 @@ func (s *Store) QueryRecords(ctx context.Context, datasetID, collection string, 
 			args = append(args, cargs...)
 		}
 	}
+	if cond, targs, err := s.tenantCond(ctx, datasetID, collection); err != nil {
+		return domain.Page{}, err
+	} else if cond != "" {
+		where = append(where, cond)
+		args = append(args, targs...)
+	}
 	args = append(args, q.Limit+1)
 	rows, err := s.queryRecords(ctx, "SELECT "+recordCols+" FROM fastygo_records r WHERE "+strings.Join(where, " AND ")+
 		" ORDER BY "+idCol+" ASC LIMIT ?", args...)

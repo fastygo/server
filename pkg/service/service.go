@@ -33,6 +33,9 @@ type CoreService struct {
 
 	requireMounts bool
 	syncMode      domain.SyncMode
+
+	tenantField  string
+	tenantFields map[string]string
 }
 
 type registeredAction struct {
@@ -287,6 +290,7 @@ func (s *CoreService) RegisterMutationBinding(ctx context.Context, p domain.Prin
 }
 
 func (s *CoreService) ListRecords(ctx context.Context, p domain.Principal, datasetID, collection string) ([]domain.Record, error) {
+	ctx = s.tenantScope(ctx, p)
 	if err := requireOn(p, datasetID, domain.CapRecordsRead); err != nil {
 		return nil, err
 	}
@@ -301,9 +305,32 @@ func (s *CoreService) ListRecords(ctx context.Context, p domain.Principal, datas
 	if col.PII && !canPII(ctx, p, datasetID) {
 		return nil, fmt.Errorf("%w: collection %q requires %s", domain.ErrForbidden, collection, domain.CapPIIRead)
 	}
-	rows, err := s.records.ListRecords(ctx, datasetID, collection)
-	if err != nil {
-		return nil, err
+	var rows []domain.Record
+	if _, scoped := domain.TenantScopeFrom(ctx); scoped {
+		if _, ok := s.records.(ports.RecordLister); ok {
+			page, err := s.listQuery(ctx, datasetID, collection, domain.ListQuery{})
+			if err != nil {
+				return nil, err
+			}
+			rows = page.Records
+		} else {
+			// Stores without RecordLister are filtered here; drivers shipped with the server implement it.
+			all, err := s.records.ListRecords(ctx, datasetID, collection)
+			if err != nil {
+				return nil, err
+			}
+			rows = make([]domain.Record, 0, len(all))
+			for _, r := range all {
+				if domain.InTenant(ctx, datasetID, collection, r.Data) {
+					rows = append(rows, r)
+				}
+			}
+		}
+	} else {
+		var err error
+		if rows, err = s.records.ListRecords(ctx, datasetID, collection); err != nil {
+			return nil, err
+		}
 	}
 	if !canPII(ctx, p, datasetID) {
 		for i := range rows {
@@ -314,6 +341,7 @@ func (s *CoreService) ListRecords(ctx context.Context, p domain.Principal, datas
 }
 
 func (s *CoreService) GetRecord(ctx context.Context, p domain.Principal, datasetID, collection, id string) (domain.Record, error) {
+	ctx = s.tenantScope(ctx, p)
 	if err := requireOn(p, datasetID, domain.CapRecordsRead); err != nil {
 		return domain.Record{}, err
 	}
@@ -339,11 +367,15 @@ func (s *CoreService) GetRecord(ctx context.Context, p domain.Principal, dataset
 }
 
 func (s *CoreService) CreateRecord(ctx context.Context, p domain.Principal, datasetID, collection, id string, data map[string]any) (domain.Record, error) {
+	ctx = s.tenantScope(ctx, p)
 	if err := requireOn(p, datasetID, domain.CapRecordsWrite); err != nil {
 		return domain.Record{}, err
 	}
 	model, err := s.getModel(ctx, datasetID)
 	if err != nil {
+		return domain.Record{}, err
+	}
+	if data, err = domain.StampTenant(ctx, datasetID, collection, data); err != nil {
 		return domain.Record{}, err
 	}
 	if data, err = s.guardCreate(ctx, datasetID, collection, data); err != nil {
@@ -372,6 +404,7 @@ func (s *CoreService) CreateRecord(ctx context.Context, p domain.Principal, data
 }
 
 func (s *CoreService) PatchRecord(ctx context.Context, p domain.Principal, datasetID, collection, id string, patch map[string]any, expectedVersion int64) (domain.Record, error) {
+	ctx = s.tenantScope(ctx, p)
 	if err := requireOn(p, datasetID, domain.CapRecordsWrite); err != nil {
 		return domain.Record{}, err
 	}
@@ -384,6 +417,9 @@ func (s *CoreService) PatchRecord(ctx context.Context, p domain.Principal, datas
 	}
 	col, _ := model.CollectionByName(collection)
 	if err := checkPIIWrite(ctx, p, datasetID, col, patch); err != nil {
+		return domain.Record{}, err
+	}
+	if err := domain.CheckTenantPatch(ctx, datasetID, collection, patch); err != nil {
 		return domain.Record{}, err
 	}
 	existing, err := s.records.GetRecord(ctx, datasetID, collection, id)
@@ -409,6 +445,7 @@ func (s *CoreService) PatchRecord(ctx context.Context, p domain.Principal, datas
 }
 
 func (s *CoreService) DeleteRecord(ctx context.Context, p domain.Principal, datasetID, collection, id string) (domain.Tombstone, error) {
+	ctx = s.tenantScope(ctx, p)
 	if err := requireOn(p, datasetID, domain.CapRecordsWrite); err != nil {
 		return domain.Tombstone{}, err
 	}
@@ -431,6 +468,7 @@ func (s *CoreService) DeleteRecord(ctx context.Context, p domain.Principal, data
 
 // SubmitIntake processes Mode B cross-dataset MutationBinding / IntakeEnvelope submissions idempotently.
 func (s *CoreService) SubmitIntake(ctx context.Context, p domain.Principal, datasetID, bindingName string, env domain.IntakeEnvelope) (domain.Record, bool, error) {
+	ctx = s.tenantScope(ctx, p)
 	if err := requireOn(p, datasetID, domain.CapMutationIntake); err != nil {
 		return domain.Record{}, false, err
 	}
@@ -464,6 +502,9 @@ func (s *CoreService) SubmitIntake(ctx context.Context, p domain.Principal, data
 	}
 	model, err := s.getModel(ctx, datasetID)
 	if err != nil {
+		return domain.Record{}, false, err
+	}
+	if env.Payload, err = domain.StampTenant(ctx, datasetID, b.Collection, env.Payload); err != nil {
 		return domain.Record{}, false, err
 	}
 	if env.Payload, err = s.guardCreate(ctx, datasetID, b.Collection, env.Payload); err != nil {
@@ -522,6 +563,7 @@ func (s *CoreService) SubmitIntake(ctx context.Context, p domain.Principal, data
 
 // ExecuteAction dispatches a registered Module non-CRUD action with capability enforcement.
 func (s *CoreService) ExecuteAction(ctx context.Context, p domain.Principal, datasetID, fullAction string, input json.RawMessage) (any, error) {
+	ctx = s.tenantScope(ctx, p)
 	s.mu.RLock()
 	act, ok := s.actions[fullAction]
 	s.mu.RUnlock()

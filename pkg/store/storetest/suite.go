@@ -23,6 +23,10 @@ func RunContractSuite(t *testing.T, newStore Factory) {
 	runSyncSuite(t, newStore)
 	runAncestrySuite(t, newStore)
 	runCursorSuite(t, newStore)
+	runTenantSuite(t, newStore)
+	runListQuerySuite(t, newStore)
+	runBlobSuite(t, newStore)
+	runBlobLimitSuite(t, newStore)
 
 	t.Run("DatasetLifecycle", func(t *testing.T) {
 		ctx := context.Background()
