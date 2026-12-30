@@ -15,6 +15,36 @@ Built on standard `database/sql` + a single shared `pkg/store/sqlstore` engine w
 - `pkg/store/migrate` — portable cross-driver migration (`CopyDataset`, `CopyAll`) via versioned `Snapshot` + `FingerprintV3` verification
 - `pkg/store/storetest` — shared contract test suite (`RunContractSuite`) for all drivers
 
+## Tenant Isolation
+
+Wrap a principal with `domain.WithTenant(p, tenantID)` to scope its record access to one tenant. By default every collection is scoped by its `tenant_id` data field. Configure tenants before serving requests.
+
+```go
+func (s *CoreService) SetTenantField(field string) error
+func (s *CoreService) SetCollectionTenantField(datasetID, collection, field string) error
+func (s *CoreService) SetCollectionShared(datasetID, collection string) error
+```
+
+- `SetTenantField(field)` changes the default tenant field. `SetTenantField("")` disables it: only collections registered with `SetCollectionTenantField` are tenant-scoped, and every other collection is shared.
+- `SetCollectionTenantField(datasetID, collection, field)` sets the tenant field of one collection in one dataset. `SetCollectionTenantField(datasetID, collection, "")` marks that collection as shared.
+- `SetCollectionShared(datasetID, collection)` also marks the collection as shared. The two forms are equivalent, and the last call for a collection wins.
+
+Opt in only the tenant-scoped collections:
+
+```go
+svc.SetTenantField("")
+svc.SetCollectionTenantField("crm", "deals", "tenant_id")
+```
+
+Or keep the default and share individual collections:
+
+```go
+svc.SetCollectionShared("crm", "contacts")
+svc.SetCollectionTenantField("crm", "audit_log", "")
+```
+
+Shared collections are never filtered or stamped by tenant, and their patches may change any field allowed by the schema. This applies to REST, service calls, module actions, and MCP. Capabilities and PII rules still apply. See [ADR-0023](./.project/ADR-0023-tenant-isolation-list-query-mcp-tools-blob-streaming.md).
+
 ## Architecture & SLOs
 
 See [`.project/README.md`](./.project/README.md) for ADRs and SLOs.

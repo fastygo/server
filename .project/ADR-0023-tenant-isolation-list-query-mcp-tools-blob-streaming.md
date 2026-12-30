@@ -21,6 +21,14 @@ Downstream hosts such as `fastygo/core` isolate tenants themselves: they check r
 - `ExecuteAction` binds the tenant scope to the action context, so module code that reads through the service or the store with that context is scoped too.
 - The memory store applies the same rules in process, so the shared contract suite covers memory, SQLite, PostgreSQL, and MariaDB.
 
+### Shared collections
+
+- `CoreService.SetTenantField("")` disables the default tenant field. Only collections registered with a non-empty field through `SetCollectionTenantField` are tenant-scoped; all other collections are shared. Calling `SetTenantField` later with a non-empty field restores the default.
+- `CoreService.SetCollectionShared(datasetID, collection)` and `CoreService.SetCollectionTenantField(datasetID, collection, "")` both mark one collection of one dataset as shared, while other collections keep the default field. The last call for a collection wins.
+- Shared collections are read without a tenant filter, including list, `ListRecordsQuery`, query, index lookup, and MCP paths. Creates and intake are not stamped, and patches and store updates are not tenant-checked. The same behavior applies to memory, SQLite, PostgreSQL, and MariaDB. Capabilities and PII rules are unchanged.
+- In `domain.TenantScope`, an empty value in `Fields` marks a collection as shared, and `DisableDefaultField` shares every collection without an override. `FieldFor` then returns `""`. The zero value keeps the original behavior: every collection uses `tenant_id`.
+- Until this change both setters rejected an empty field, so existing service configuration is unaffected.
+
 ### ListQuery
 
 - `domain.ListQuery{Filters []domain.Eq, Cursor, Limit}` selects records by equality filters. A zero limit returns every matching record, which lets `ListRecords` keep its "return all" behavior.

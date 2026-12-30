@@ -8,13 +8,17 @@ import (
 )
 
 // tenantCond returns a SQL predicate restricting rows of datasetID/collection to the
-// tenant scope of ctx. It returns an empty condition when ctx has no tenant scope.
+// tenant scope of ctx. It returns an empty condition when ctx has no tenant scope
+// or the collection is shared.
 func (s *Store) tenantCond(ctx context.Context, datasetID, collection string) (string, []any, error) {
 	scope, ok := domain.TenantScopeFrom(ctx)
 	if !ok {
 		return "", nil, nil
 	}
 	field := scope.FieldFor(datasetID, collection)
+	if field == "" {
+		return "", nil, nil
+	}
 	if err := domain.ValidateTenantField(field); err != nil {
 		return "", nil, err
 	}

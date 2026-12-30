@@ -34,8 +34,9 @@ type CoreService struct {
 	requireMounts bool
 	syncMode      domain.SyncMode
 
-	tenantField  string
-	tenantFields map[string]string
+	tenantField               string
+	tenantFields              map[string]string
+	disableDefaultTenantField bool
 }
 
 type registeredAction struct {

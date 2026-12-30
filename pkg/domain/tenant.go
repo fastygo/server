@@ -51,16 +51,24 @@ func (p tenantPrincipal) HasOn(datasetID string, cap Capability) bool {
 // inside their Entity v3 data, designated per dataset and collection.
 type TenantScope struct {
 	ID string
-	// Field is the default tenant field; empty means DefaultTenantField.
+	// Field is the default tenant field; empty means DefaultTenantField
+	// unless DisableDefaultField is set.
 	Field string
-	// Fields overrides Field per "dataset/collection".
+	// Fields overrides Field per "dataset/collection". An empty value marks
+	// the collection as shared across tenants.
 	Fields map[string]string
+	// DisableDefaultField shares every collection that has no entry in Fields.
+	DisableDefaultField bool
 }
 
-// FieldFor returns the tenant field of one dataset collection.
+// FieldFor returns the tenant field of one dataset collection,
+// or "" when the collection is shared across tenants.
 func (s TenantScope) FieldFor(datasetID, collection string) string {
-	if f := s.Fields[datasetID+"/"+collection]; f != "" {
+	if f, ok := s.Fields[datasetID+"/"+collection]; ok {
 		return f
+	}
+	if s.DisableDefaultField {
+		return ""
 	}
 	if s.Field != "" {
 		return s.Field
@@ -93,13 +101,17 @@ func TenantScopeFrom(ctx context.Context) (TenantScope, bool) {
 }
 
 // InTenant reports whether record data belongs to the tenant scope of ctx.
-// Without a scope every record is visible.
+// Without a scope, and in shared collections, every record is visible.
 func InTenant(ctx context.Context, datasetID, collection string, data map[string]any) bool {
 	scope, ok := TenantScopeFrom(ctx)
 	if !ok {
 		return true
 	}
-	got, valid := IndexValue(data[scope.FieldFor(datasetID, collection)])
+	field := scope.FieldFor(datasetID, collection)
+	if field == "" {
+		return true
+	}
+	got, valid := IndexValue(data[field])
 	return valid && got == scope.ID
 }
 
@@ -111,6 +123,9 @@ func StampTenant(ctx context.Context, datasetID, collection string, data map[str
 		return data, nil
 	}
 	field := scope.FieldFor(datasetID, collection)
+	if field == "" {
+		return data, nil
+	}
 	if err := ValidateTenantField(field); err != nil {
 		return nil, err
 	}
@@ -134,6 +149,9 @@ func CheckTenantPatch(ctx context.Context, datasetID, collection string, patch m
 		return nil
 	}
 	field := scope.FieldFor(datasetID, collection)
+	if field == "" {
+		return nil
+	}
 	if _, present := patch[field]; present {
 		return fmt.Errorf("%w: tenant field %q cannot be changed", ErrValidation, field)
 	}

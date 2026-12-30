@@ -49,6 +49,10 @@ flowchart TD
 5. Records, index entries, idempotency keys, and outbox jobs commit in one `WithinTx`.
 6. `outbox.Worker` later delivers jobs at least once.
 
+## Tenant isolation
+
+A principal wrapped with `domain.WithTenant` is scoped by default on every collection through the `tenant_id` data field. `CoreService.SetTenantField("")` makes only collections registered with `SetCollectionTenantField` tenant-scoped. `CoreService.SetCollectionShared(datasetID, collection)` and `CoreService.SetCollectionTenantField(datasetID, collection, "")` mark one collection as shared. Shared collections skip tenant filtering, stamping, and patch checks in REST and MCP, while capabilities and PII rules remain. See [ADR-0023](../.project/ADR-0023-tenant-isolation-list-query-mcp-tools-blob-streaming.md).
+
 ## Module integration
 
 1. Create the module with its profile and register it with `CoreService.RegisterModule`.

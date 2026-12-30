@@ -422,7 +422,7 @@ func (s *Store) UpdateRecord(ctx context.Context, rec domain.Record, expectedVer
 		}
 		if scope, ok := domain.TenantScopeFrom(txCtx); ok {
 			field := scope.FieldFor(rec.DatasetID, rec.Collection)
-			if _, present := rec.Data[field]; present || prev.Data[field] != nil {
+			if _, present := rec.Data[field]; field != "" && (present || prev.Data[field] != nil) {
 				if fmt.Sprint(rec.Data[field]) != fmt.Sprint(prev.Data[field]) {
 					return fmt.Errorf("%w: tenant field %q cannot be changed", domain.ErrValidation, field)
 				}
