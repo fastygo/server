@@ -49,7 +49,7 @@ jobs:
       - name: Live database and concurrency suites
         run: |
           go test -race -count=1 -v -run 'Live' ./pkg/store/postgres ./pkg/store/mariadb | tee live.log
-          test "$(grep -c '^--- PASS' live.log)" -eq 4
+          test "$(grep -c '^--- PASS' live.log)" -eq 6
           rm live.log
       - name: Push gate
         run: bash scripts/push-gate.sh
