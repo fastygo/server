@@ -37,6 +37,7 @@ type CoreService struct {
 	tenantField               string
 	tenantFields              map[string]string
 	disableDefaultTenantField bool
+	tenantStrict              bool
 }
 
 type registeredAction struct {
@@ -295,6 +296,9 @@ func (s *CoreService) ListRecords(ctx context.Context, p domain.Principal, datas
 	if err := requireOn(p, datasetID, domain.CapRecordsRead); err != nil {
 		return nil, err
 	}
+	if err := domain.CheckTenantCollection(ctx, datasetID, collection); err != nil {
+		return nil, err
+	}
 	model, err := s.getModel(ctx, datasetID)
 	if err != nil {
 		return nil, err
@@ -346,6 +350,9 @@ func (s *CoreService) GetRecord(ctx context.Context, p domain.Principal, dataset
 	if err := requireOn(p, datasetID, domain.CapRecordsRead); err != nil {
 		return domain.Record{}, err
 	}
+	if err := domain.CheckTenantCollection(ctx, datasetID, collection); err != nil {
+		return domain.Record{}, err
+	}
 	model, err := s.getModel(ctx, datasetID)
 	if err != nil {
 		return domain.Record{}, err
@@ -370,6 +377,9 @@ func (s *CoreService) GetRecord(ctx context.Context, p domain.Principal, dataset
 func (s *CoreService) CreateRecord(ctx context.Context, p domain.Principal, datasetID, collection, id string, data map[string]any) (domain.Record, error) {
 	ctx = s.tenantScope(ctx, p)
 	if err := requireOn(p, datasetID, domain.CapRecordsWrite); err != nil {
+		return domain.Record{}, err
+	}
+	if err := domain.CheckTenantCollection(ctx, datasetID, collection); err != nil {
 		return domain.Record{}, err
 	}
 	model, err := s.getModel(ctx, datasetID)
@@ -407,6 +417,9 @@ func (s *CoreService) CreateRecord(ctx context.Context, p domain.Principal, data
 func (s *CoreService) PatchRecord(ctx context.Context, p domain.Principal, datasetID, collection, id string, patch map[string]any, expectedVersion int64) (domain.Record, error) {
 	ctx = s.tenantScope(ctx, p)
 	if err := requireOn(p, datasetID, domain.CapRecordsWrite); err != nil {
+		return domain.Record{}, err
+	}
+	if err := domain.CheckTenantCollection(ctx, datasetID, collection); err != nil {
 		return domain.Record{}, err
 	}
 	model, err := s.getModel(ctx, datasetID)
@@ -450,6 +463,9 @@ func (s *CoreService) DeleteRecord(ctx context.Context, p domain.Principal, data
 	if err := requireOn(p, datasetID, domain.CapRecordsWrite); err != nil {
 		return domain.Tombstone{}, err
 	}
+	if err := domain.CheckTenantCollection(ctx, datasetID, collection); err != nil {
+		return domain.Tombstone{}, err
+	}
 	model, err := s.getModel(ctx, datasetID)
 	if err != nil {
 		return domain.Tombstone{}, err
@@ -483,6 +499,9 @@ func (s *CoreService) SubmitIntake(ctx context.Context, p domain.Principal, data
 	b, ok := ds.Bindings[bindingName]
 	if !ok {
 		return domain.Record{}, false, fmt.Errorf("%w: mutation binding %q not found", domain.ErrNotFound, bindingName)
+	}
+	if err := domain.CheckTenantCollection(ctx, datasetID, b.Collection); err != nil {
+		return domain.Record{}, false, err
 	}
 	if b.HoneypotField != "" {
 		if hp, present := env.Payload[b.HoneypotField]; present && strings.TrimSpace(fmt.Sprint(hp)) != "" {

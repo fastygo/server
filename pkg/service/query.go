@@ -16,6 +16,9 @@ func (s *CoreService) QueryRecords(ctx context.Context, p domain.Principal, data
 	if err != nil {
 		return domain.Page{}, err
 	}
+	if err := domain.CheckTenantCollection(ctx, datasetID, collection); err != nil {
+		return domain.Page{}, err
+	}
 	qs, ok := s.records.(ports.QueryStore)
 	if !ok {
 		return domain.Page{}, fmt.Errorf("%w: store does not support queries", domain.ErrValidation)
@@ -59,6 +62,9 @@ func (s *CoreService) ListRecordsQuery(ctx context.Context, p domain.Principal, 
 	ctx = s.tenantScope(ctx, p)
 	col, err := s.readable(ctx, p, datasetID, collection)
 	if err != nil {
+		return domain.Page{}, err
+	}
+	if err := domain.CheckTenantCollection(ctx, datasetID, collection); err != nil {
 		return domain.Page{}, err
 	}
 	pii := canPII(ctx, p, datasetID)

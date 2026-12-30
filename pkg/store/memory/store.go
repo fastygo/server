@@ -114,6 +114,9 @@ func (s *Store) DeleteDataset(ctx context.Context, id string) error {
 }
 
 func (s *Store) ListRecords(ctx context.Context, datasetID, collection string) ([]domain.Record, error) {
+	if err := domain.CheckTenantCollection(ctx, datasetID, collection); err != nil {
+		return nil, err
+	}
 	release := s.enter(ctx)
 	defer release()
 
@@ -134,6 +137,9 @@ func (s *Store) ListRecords(ctx context.Context, datasetID, collection string) (
 }
 
 func (s *Store) GetRecord(ctx context.Context, datasetID, collection, id string) (domain.Record, error) {
+	if err := domain.CheckTenantCollection(ctx, datasetID, collection); err != nil {
+		return domain.Record{}, err
+	}
 	release := s.enter(ctx)
 	defer release()
 
@@ -148,6 +154,9 @@ func (s *Store) GetRecord(ctx context.Context, datasetID, collection, id string)
 }
 
 func (s *Store) CreateRecord(ctx context.Context, rec domain.Record) (domain.Record, error) {
+	if err := domain.CheckTenantCollection(ctx, rec.DatasetID, rec.Collection); err != nil {
+		return domain.Record{}, err
+	}
 	release := s.enter(ctx)
 	defer release()
 
@@ -206,6 +215,9 @@ func (s *Store) CreateRecord(ctx context.Context, rec domain.Record) (domain.Rec
 }
 
 func (s *Store) UpdateRecord(ctx context.Context, rec domain.Record, expectedVersion int64) (domain.Record, error) {
+	if err := domain.CheckTenantCollection(ctx, rec.DatasetID, rec.Collection); err != nil {
+		return domain.Record{}, err
+	}
 	release := s.enter(ctx)
 	defer release()
 
@@ -247,6 +259,9 @@ func (s *Store) UpdateRecord(ctx context.Context, rec domain.Record, expectedVer
 }
 
 func (s *Store) DeleteRecord(ctx context.Context, datasetID, collection, id string) (domain.Tombstone, error) {
+	if err := domain.CheckTenantCollection(ctx, datasetID, collection); err != nil {
+		return domain.Tombstone{}, err
+	}
 	release := s.enter(ctx)
 	defer release()
 

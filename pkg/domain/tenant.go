@@ -59,6 +59,31 @@ type TenantScope struct {
 	Fields map[string]string
 	// DisableDefaultField shares every collection that has no entry in Fields.
 	DisableDefaultField bool
+	// Strict rejects access to collections that neither have a tenant field
+	// nor are explicitly shared.
+	Strict bool
+}
+
+// CheckCollection reports whether the scope allows access to one collection.
+// Only a strict scope without a default field rejects collections that are
+// not listed in Fields.
+func (s TenantScope) CheckCollection(datasetID, collection string) error {
+	if !s.Strict || !s.DisableDefaultField {
+		return nil
+	}
+	if _, ok := s.Fields[datasetID+"/"+collection]; ok {
+		return nil
+	}
+	return fmt.Errorf("%w: %s/%s", ErrTenantUnconfigured, datasetID, collection)
+}
+
+// CheckTenantCollection checks the tenant scope of ctx, if any, for access to a collection.
+func CheckTenantCollection(ctx context.Context, datasetID, collection string) error {
+	scope, ok := TenantScopeFrom(ctx)
+	if !ok {
+		return nil
+	}
+	return scope.CheckCollection(datasetID, collection)
 }
 
 // FieldFor returns the tenant field of one dataset collection,
@@ -107,6 +132,9 @@ func InTenant(ctx context.Context, datasetID, collection string, data map[string
 	if !ok {
 		return true
 	}
+	if scope.CheckCollection(datasetID, collection) != nil {
+		return false
+	}
 	field := scope.FieldFor(datasetID, collection)
 	if field == "" {
 		return true
@@ -121,6 +149,9 @@ func StampTenant(ctx context.Context, datasetID, collection string, data map[str
 	scope, ok := TenantScopeFrom(ctx)
 	if !ok {
 		return data, nil
+	}
+	if err := scope.CheckCollection(datasetID, collection); err != nil {
+		return nil, err
 	}
 	field := scope.FieldFor(datasetID, collection)
 	if field == "" {
@@ -147,6 +178,9 @@ func CheckTenantPatch(ctx context.Context, datasetID, collection string, patch m
 	scope, ok := TenantScopeFrom(ctx)
 	if !ok {
 		return nil
+	}
+	if err := scope.CheckCollection(datasetID, collection); err != nil {
+		return err
 	}
 	field := scope.FieldFor(datasetID, collection)
 	if field == "" {

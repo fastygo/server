@@ -45,6 +45,23 @@ svc.SetCollectionTenantField("crm", "audit_log", "")
 
 Shared collections are never filtered or stamped by tenant, and their patches may change any field allowed by the schema. This applies to REST, service calls, module actions, and MCP. Capabilities and PII rules still apply. See [ADR-0023](./.project/ADR-0023-tenant-isolation-list-query-mcp-tools-blob-streaming.md).
 
+### Strict tenant mode
+
+```go
+func (s *CoreService) SetTenantStrict(strict bool)
+```
+
+Strict mode is off by default. Enable it together with a disabled default tenant field to make every collection require an explicit configuration:
+
+```go
+svc.SetTenantField("")
+svc.SetCollectionTenantField("crm", "deals", "tenant_id")
+svc.SetCollectionShared("crm", "contacts")
+svc.SetTenantStrict(true)
+```
+
+A tenant principal accessing any other collection gets `domain.ErrTenantUnconfigured`, with the dataset and collection names. REST returns 403, and MCP returns a JSON-RPC error with `data.reason = "tenant_unconfigured"`. Principals without a tenant are unaffected. A non-empty default tenant field, including the initial `tenant_id`, still configures every collection without an override.
+
 ## Architecture & SLOs
 
 See [`.project/README.md`](./.project/README.md) for ADRs and SLOs.

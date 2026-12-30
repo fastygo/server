@@ -29,6 +29,17 @@ Downstream hosts such as `fastygo/core` isolate tenants themselves: they check r
 - In `domain.TenantScope`, an empty value in `Fields` marks a collection as shared, and `DisableDefaultField` shares every collection without an override. `FieldFor` then returns `""`. The zero value keeps the original behavior: every collection uses `tenant_id`.
 - Until this change both setters rejected an empty field, so existing service configuration is unaffected.
 
+### Strict tenant mode
+
+- `CoreService.SetTenantStrict(strict bool)` enables or disables fail-closed tenant mode. It is off by default, which preserves the existing behavior.
+- `domain.TenantScope.Strict` carries the same setting in the context. `TenantScope.CheckCollection` and `domain.CheckTenantCollection` report whether a collection is accessible.
+- When strict mode is on and the default field is disabled, a tenant principal may access only collections with a registered tenant field and collections explicitly marked as shared. Any other collection returns `domain.ErrTenantUnconfigured`, wrapped with the dataset and collection names.
+- A non-empty default tenant field, including the initial `tenant_id`, applies to every collection without an override, so those collections are considered configured and remain isolated.
+- The service checks reads, lists, queries, index lookups, creates, intake, patches, and deletes. The memory and SQL stores repeat the check, which also covers module actions that use the store directly with the action context.
+- MCP returns a JSON-RPC error (-32000) with `data.reason = "tenant_unconfigured"` and no result. REST returns HTTP 403.
+- Principals without a tenant are unaffected unless the context already carries a tenant scope, as inside a module action.
+- `CoreService.LookupIndex` attaches the principal's tenant scope itself, like the other record methods, independently of strict mode.
+
 ### ListQuery
 
 - `domain.ListQuery{Filters []domain.Eq, Cursor, Limit}` selects records by equality filters. A zero limit returns every matching record, which lets `ListRecords` keep its "return all" behavior.

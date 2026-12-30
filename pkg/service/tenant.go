@@ -49,6 +49,17 @@ func (s *CoreService) SetCollectionShared(datasetID, collection string) error {
 	return s.SetCollectionTenantField(datasetID, collection, "")
 }
 
+// SetTenantStrict enables or disables fail-closed tenant mode.
+// Strict mode is off by default. When it is on and the default tenant field
+// is disabled by SetTenantField(""), tenant principals can access only
+// collections with a registered tenant field or an explicit shared setting.
+// Other collections return domain.ErrTenantUnconfigured.
+func (s *CoreService) SetTenantStrict(strict bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tenantStrict = strict
+}
+
 // tenantScope binds ctx to the tenant of p. Principals without a tenant leave ctx unchanged,
 // unless ctx already carries a scope (for example inside a module action).
 func (s *CoreService) tenantScope(ctx context.Context, p domain.Principal) context.Context {
@@ -58,7 +69,7 @@ func (s *CoreService) tenantScope(ctx context.Context, p domain.Principal) conte
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	scope := domain.TenantScope{ID: id, Field: s.tenantField, DisableDefaultField: s.disableDefaultTenantField}
+	scope := domain.TenantScope{ID: id, Field: s.tenantField, DisableDefaultField: s.disableDefaultTenantField, Strict: s.tenantStrict}
 	if len(s.tenantFields) > 0 {
 		scope.Fields = make(map[string]string, len(s.tenantFields))
 		for k, v := range s.tenantFields {

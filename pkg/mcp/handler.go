@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sort"
 
@@ -25,8 +26,18 @@ type rpcResponse struct {
 }
 
 type rpcError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
+	Code    int               `json:"code"`
+	Message string            `json:"message"`
+	Data    map[string]string `json:"data,omitempty"`
+}
+
+// toolError maps a service error to a JSON-RPC error.
+func toolError(err error) *rpcError {
+	e := &rpcError{Code: -32000, Message: err.Error()}
+	if errors.Is(err, domain.ErrTenantUnconfigured) {
+		e.Data = map[string]string{"reason": "tenant_unconfigured"}
+	}
+	return e
 }
 
 // Handler serves JSON-RPC 2.0 MCP over standard net/http backed by CoreService.
@@ -151,7 +162,7 @@ func (h *Handler) callTool(ctx context.Context, p domain.Principal, name string,
 	case "datasets.list":
 		ds, err := h.svc.ListDatasets(ctx, p)
 		if err != nil {
-			return nil, &rpcError{Code: -32000, Message: err.Error()}
+			return nil, toolError(err)
 		}
 		return map[string]any{"datasets": ds}, nil
 
@@ -169,13 +180,13 @@ func (h *Handler) callTool(ctx context.Context, p domain.Principal, name string,
 		if len(in.Filters) == 0 && in.Cursor == "" && in.Limit == 0 {
 			rows, err := h.svc.ListRecords(ctx, p, in.DatasetID, in.Collection)
 			if err != nil {
-				return nil, &rpcError{Code: -32000, Message: err.Error()}
+				return nil, toolError(err)
 			}
 			return map[string]any{"records": rows}, nil
 		}
 		page, err := h.svc.ListRecordsQuery(ctx, p, in.DatasetID, in.Collection, in.ListQuery)
 		if err != nil {
-			return nil, &rpcError{Code: -32000, Message: err.Error()}
+			return nil, toolError(err)
 		}
 		if page.Records == nil {
 			page.Records = []domain.Record{}
@@ -193,7 +204,7 @@ func (h *Handler) callTool(ctx context.Context, p domain.Principal, name string,
 		}
 		page, err := h.svc.QueryRecords(ctx, p, in.DatasetID, in.Collection, in.Query)
 		if err != nil {
-			return nil, &rpcError{Code: -32000, Message: err.Error()}
+			return nil, toolError(err)
 		}
 		return page, nil
 
@@ -209,7 +220,7 @@ func (h *Handler) callTool(ctx context.Context, p domain.Principal, name string,
 		}
 		rec, err := h.svc.CreateRecord(ctx, p, in.DatasetID, in.Collection, in.ID, in.Data)
 		if err != nil {
-			return nil, &rpcError{Code: -32000, Message: err.Error()}
+			return nil, toolError(err)
 		}
 		return map[string]any{"record": rec}, nil
 
@@ -240,7 +251,7 @@ func (h *Handler) callTool(ctx context.Context, p domain.Principal, name string,
 		}
 		out, err := h.svc.ExecuteAction(ctx, p, in.DatasetID, action, in.Input)
 		if err != nil {
-			return nil, &rpcError{Code: -32000, Message: err.Error()}
+			return nil, toolError(err)
 		}
 		return out, nil
 	}

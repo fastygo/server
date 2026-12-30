@@ -65,8 +65,12 @@ func (s *CoreService) ensureIndex(ctx context.Context, datasetID string, spec do
 
 // LookupIndex returns the records matching values on a declared index.
 func (s *CoreService) LookupIndex(ctx context.Context, p domain.Principal, datasetID, collection, name string, values ...any) ([]domain.Record, error) {
+	ctx = s.tenantScope(ctx, p)
 	col, err := s.readable(ctx, p, datasetID, collection)
 	if err != nil {
+		return nil, err
+	}
+	if err := domain.CheckTenantCollection(ctx, datasetID, collection); err != nil {
 		return nil, err
 	}
 	is, err := s.indexStore()

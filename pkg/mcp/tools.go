@@ -92,7 +92,7 @@ func (h *Handler) callProvided(ctx context.Context, p domain.Principal, t provid
 	}
 	out, err := t.provider.Call(ctx, p, t.desc.Name, args)
 	if err != nil {
-		return nil, &rpcError{Code: -32000, Message: err.Error()}
+		return nil, toolError(err)
 	}
 	return out, nil
 }

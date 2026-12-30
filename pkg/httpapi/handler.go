@@ -352,7 +352,7 @@ func writeErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, domain.ErrUnauthorized):
 		code = http.StatusUnauthorized
-	case errors.Is(err, domain.ErrForbidden):
+	case errors.Is(err, domain.ErrForbidden), errors.Is(err, domain.ErrTenantUnconfigured):
 		code = http.StatusForbidden
 	case errors.Is(err, domain.ErrNotFound):
 		code = http.StatusNotFound

@@ -53,6 +53,8 @@ flowchart TD
 
 A principal wrapped with `domain.WithTenant` is scoped by default on every collection through the `tenant_id` data field. `CoreService.SetTenantField("")` makes only collections registered with `SetCollectionTenantField` tenant-scoped. `CoreService.SetCollectionShared(datasetID, collection)` and `CoreService.SetCollectionTenantField(datasetID, collection, "")` mark one collection as shared. Shared collections skip tenant filtering, stamping, and patch checks in REST and MCP, while capabilities and PII rules remain. See [ADR-0023](../.project/ADR-0023-tenant-isolation-list-query-mcp-tools-blob-streaming.md).
 
+Strict tenant mode is off by default. Enable it with `CoreService.SetTenantStrict(true)` (or `domain.TenantScope.Strict`) and disable the default tenant field with `SetTenantField("")`. Tenant principals then receive `domain.ErrTenantUnconfigured` for any collection that is neither registered with a tenant field nor explicitly shared. The service and the stores enforce this for REST, MCP, and module actions. `CoreService.LookupIndex` applies the calling principal's tenant scope itself.
+
 ## Module integration
 
 1. Create the module with its profile and register it with `CoreService.RegisterModule`.

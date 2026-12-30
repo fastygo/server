@@ -56,6 +56,9 @@ func (s *Store) GetIndex(ctx context.Context, datasetID, collection, name string
 }
 
 func (s *Store) LookupIndex(ctx context.Context, datasetID, collection, name, key string) ([]domain.Record, error) {
+	if err := domain.CheckTenantCollection(ctx, datasetID, collection); err != nil {
+		return nil, err
+	}
 	release := s.enter(ctx)
 	defer release()
 	s.mu.RLock()

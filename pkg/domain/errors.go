@@ -11,5 +11,6 @@ var (
 	ErrValidation          = errors.New("server: validation failed")
 	ErrDuplicate           = errors.New("server: duplicate resource")
 	ErrTransactionRequired = errors.New("server: store does not support transactions")
+	ErrTenantUnconfigured  = errors.New("server: collection has no tenant configuration")
 	ErrBlobTooLarge        = errors.New("server: blob exceeds the maximum size")
 )

@@ -15,6 +15,9 @@ func (s *Store) tenantCond(ctx context.Context, datasetID, collection string) (s
 	if !ok {
 		return "", nil, nil
 	}
+	if err := scope.CheckCollection(datasetID, collection); err != nil {
+		return "", nil, err
+	}
 	field := scope.FieldFor(datasetID, collection)
 	if field == "" {
 		return "", nil, nil
@@ -38,4 +41,3 @@ func (s *Store) andTenant(ctx context.Context, where string, args []any, dataset
 func hiddenRecord(datasetID, collection, id string) error {
 	return fmt.Errorf("%w: record %s/%s/%s", domain.ErrNotFound, datasetID, collection, id)
 }
-

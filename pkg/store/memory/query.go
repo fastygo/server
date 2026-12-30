@@ -11,6 +11,9 @@ import (
 var _ ports.QueryStore = (*Store)(nil)
 
 func (s *Store) QueryRecords(ctx context.Context, datasetID, collection string, q domain.Query) (domain.Page, error) {
+	if err := domain.CheckTenantCollection(ctx, datasetID, collection); err != nil {
+		return domain.Page{}, err
+	}
 	q, err := q.Normalize()
 	if err != nil {
 		return domain.Page{}, err
