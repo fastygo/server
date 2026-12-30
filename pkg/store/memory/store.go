@@ -173,7 +173,10 @@ func (s *Store) CreateRecord(ctx context.Context, rec domain.Record) (domain.Rec
 	if rec.Data, err = domain.StampTenant(ctx, rec.DatasetID, rec.Collection, rec.Data); err != nil {
 		return domain.Record{}, err
 	}
-	if _, exists := s.records[rec.DatasetID][rec.Collection][rec.ID]; exists {
+	if existing, exists := s.records[rec.DatasetID][rec.Collection][rec.ID]; exists {
+		if !domain.InTenant(ctx, rec.DatasetID, rec.Collection, existing.Data) {
+			return domain.Record{}, domain.ErrNotFound
+		}
 		return domain.Record{}, domain.ErrDuplicate
 	}
 	if err := s.checkRecordUnique(rec); err != nil {

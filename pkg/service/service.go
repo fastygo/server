@@ -163,6 +163,9 @@ func (s *CoreService) CreateDataset(ctx context.Context, p domain.Principal, ds 
 			if err := s.datasets.SaveDataset(ctx, ds); err != nil {
 				return err
 			}
+			if err := s.ensureSchemaIndexes(ctx, ds.ID, model); err != nil {
+				return err
+			}
 			return s.applyRebind(ctx, ds.ID, next)
 		})
 		if err != nil {
@@ -219,6 +222,9 @@ func (s *CoreService) SetDatasetSchema(ctx context.Context, p domain.Principal, 
 		s.mu.Lock()
 		s.models[fp] = model
 		s.mu.Unlock()
+		if err := s.ensureSchemaIndexes(txCtx, datasetID, model); err != nil {
+			return err
+		}
 		if err := s.applyRebind(txCtx, datasetID, next); err != nil {
 			return err
 		}
@@ -395,6 +401,12 @@ func (s *CoreService) CreateRecord(ctx context.Context, p domain.Principal, data
 	if err := model.ValidateRecord(collection, data, false); err != nil {
 		return domain.Record{}, err
 	}
+	if data, err = model.PrepareAttributes(collection, data, false); err != nil {
+		return domain.Record{}, err
+	}
+	if err := s.ensureSchemaIndexes(ctx, datasetID, model); err != nil {
+		return domain.Record{}, err
+	}
 	col, _ := model.CollectionByName(collection)
 	if err := checkPIIWrite(ctx, p, datasetID, col, data); err != nil {
 		return domain.Record{}, err
@@ -451,6 +463,12 @@ func (s *CoreService) PatchRecord(ctx context.Context, p domain.Principal, datas
 		merged[k] = v
 	}
 	existing.Data = merged
+	if err := model.CheckAttributeCompleteness(collection, existing.Data); err != nil {
+		return domain.Record{}, err
+	}
+	if err := s.ensureSchemaIndexes(ctx, datasetID, model); err != nil {
+		return domain.Record{}, err
+	}
 	rec, err := s.records.UpdateRecord(ctx, existing, expectedVersion)
 	if err != nil {
 		return domain.Record{}, err
@@ -531,6 +549,12 @@ func (s *CoreService) SubmitIntake(ctx context.Context, p domain.Principal, data
 		return domain.Record{}, false, err
 	}
 	if err := model.ValidateRecord(b.Collection, env.Payload, false); err != nil {
+		return domain.Record{}, false, err
+	}
+	if env.Payload, err = model.PrepareAttributes(b.Collection, env.Payload, false); err != nil {
+		return domain.Record{}, false, err
+	}
+	if err := s.ensureSchemaIndexes(ctx, datasetID, model); err != nil {
 		return domain.Record{}, false, err
 	}
 	var out domain.Record

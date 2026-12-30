@@ -73,3 +73,7 @@ SQL drivers share `pkg/store/sqlstore`. Writers are serialized per dataset. A tr
 `migrate.CopyAllWithOptions` copies datasets, records, tombstones, and unresolved sync conflicts, plus media, jobs, and idempotency keys when selected. `migrate.Verify` compares those. It does not compare index definitions, which are not copied, nor dataset names, entity model bodies, or timestamps.
 
 See [capabilities](capabilities.md) for supported features and permissions, and [performance](performance.md) for measurements.
+
+## Entity v3 PIM keys
+
+`pkg/entity` parses `uniqueWith`, `attributeSets`, `attributeSetField`, `attributesField` and `variantAxes`. `uniqueWith` becomes a unique logical index whose name matches the upstream index name `entity_idx_` plus 24 hex digits. Records are JSON, so this is not a per-collection SQL table. A null key part does not conflict. Attribute objects are validated against the selected attribute set on create and patch. `Collection.VariantAxes` is read-only metadata. `entity.ReferenceFingerprintV3` follows the upstream canonical fingerprint; the fingerprint stored on a dataset stays the ADR-0011 projection and is unchanged when the new keys are absent. Per-tenant uniqueness is `uniqueWith: ["tenant_id"]`. See [ADR-0024](../.project/ADR-0024-entity-v3-pim-keys.md).

@@ -361,6 +361,9 @@ func (s *Store) CreateRecord(ctx context.Context, rec domain.Record) (domain.Rec
 		if rec.Data, err = domain.StampTenant(txCtx, rec.DatasetID, rec.Collection, rec.Data); err != nil {
 			return err
 		}
+		if err := s.hideForeignDuplicate(txCtx, rec); err != nil {
+			return err
+		}
 		now := time.Now().UTC()
 		rec.Version = 1
 		tb, deleted, err := s.getTombstone(txCtx, rec.DatasetID, rec.Collection, rec.ID)

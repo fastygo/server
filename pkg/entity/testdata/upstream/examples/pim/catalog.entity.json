@@ -1,0 +1,113 @@
+{
+  "$schema": "urn:smarty-cab:entity:3",
+  "version": 3,
+  "name": "productCatalog",
+  "collections": [
+    {
+      "name": "products",
+      "idStrategy": "ulid",
+      "fields": [
+        {
+          "name": "tenant",
+          "type": "belongsTo",
+          "target": "tenants",
+          "foreignKey": "tenantId",
+          "onDelete": "cascade"
+        },
+        {
+          "name": "sku",
+          "type": "string",
+          "required": true,
+          "uniqueWith": [
+            "tenant"
+          ]
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "family",
+          "type": "enum",
+          "required": true,
+          "options": [
+            {
+              "value": "apparel"
+            },
+            {
+              "value": "grocery"
+            }
+          ]
+        },
+        {
+          "name": "attributes",
+          "type": "json"
+        }
+      ],
+      "attributeSets": [
+        {
+          "name": "apparel",
+          "attributes": [
+            {
+              "name": "color",
+              "type": "enum",
+              "required": true,
+              "options": [
+                {
+                  "value": "red"
+                },
+                {
+                  "value": "blue"
+                }
+              ]
+            },
+            {
+              "name": "size",
+              "type": "string",
+              "required": true
+            },
+            {
+              "name": "material",
+              "type": "string"
+            }
+          ]
+        },
+        {
+          "name": "grocery",
+          "attributes": [
+            {
+              "name": "weightKg",
+              "type": "decimal",
+              "precision": 8,
+              "scale": 3
+            },
+            {
+              "name": "organic",
+              "type": "boolean",
+              "default": false
+            }
+          ]
+        }
+      ],
+      "attributeSetField": "family",
+      "attributesField": "attributes",
+      "variantAxes": [
+        "color",
+        "size"
+      ]
+    },
+    {
+      "name": "tenants",
+      "idStrategy": "ulid",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "required": true,
+          "unique": true
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,133 @@
+{
+  "$schema": "urn:smarty-cab:entity:3",
+  "version": 3,
+  "name": "fleetPark",
+  "collections": [
+    {
+      "name": "units",
+      "idStrategy": "integer",
+      "fields": [
+        {
+          "name": "depot",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "assetTag",
+          "type": "string",
+          "required": true,
+          "uniqueWith": [
+            "depot"
+          ]
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "specs",
+          "type": "json",
+          "nullable": true
+        }
+      ],
+      "attributeSets": [
+        {
+          "name": "vehicle",
+          "attributes": [
+            {
+              "name": "bodyStyle",
+              "type": "enum",
+              "options": [
+                {
+                  "value": "van"
+                },
+                {
+                  "value": "truck"
+                }
+              ]
+            },
+            {
+              "name": "engine",
+              "type": "enum",
+              "required": true,
+              "options": [
+                {
+                  "value": "diesel"
+                },
+                {
+                  "value": "electric"
+                }
+              ]
+            },
+            {
+              "name": "axles",
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 6
+            }
+          ]
+        },
+        {
+          "name": "generator",
+          "attributes": [
+            {
+              "name": "powerKw",
+              "type": "decimal",
+              "precision": 8,
+              "scale": 2,
+              "required": true
+            },
+            {
+              "name": "fuel",
+              "type": "enum",
+              "options": [
+                {
+                  "value": "diesel"
+                },
+                {
+                  "value": "gas"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "attributeSetField": "kind",
+      "attributesField": "specs",
+      "variantAxes": [
+        "bodyStyle",
+        "engine"
+      ]
+    },
+    {
+      "name": "serviceSlots",
+      "idStrategy": "integer",
+      "fields": [
+        {
+          "name": "bay",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "startsAt",
+          "type": "datetime",
+          "required": true,
+          "uniqueWith": [
+            "bay"
+          ]
+        },
+        {
+          "name": "unit",
+          "type": "belongsTo",
+          "target": "units",
+          "foreignKey": "unitId",
+          "onDelete": "restrict"
+        }
+      ],
+      "variantAxes": [
+        "bay"
+      ]
+    }
+  ]
+}

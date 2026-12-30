@@ -93,3 +93,7 @@ go run ./cmd/fastygo-server --offline=false --credentials ./credentials.json
 
 `credentials.json` is an array of `{"token", "id", "grants": [{"dataset", "role": "read|write|admin", "pii"}]}`.
 Alternatively set `FASTYGO_SERVER_BEARER_TOKEN` and `FASTYGO_SERVER_BEARER_GRANTS` (a JSON grants array).
+
+### Entity v3 PIM keys
+
+Entity v3 documents may declare field `uniqueWith` and collection `attributeSets`, `attributeSetField`, `attributesField` and `variantAxes`. `uniqueWith: ["tenant_id"]` makes a field unique within each tenant. The server enforces that key with a unique logical index named as the upstream DDL index. Attribute values in `attributesField` are validated on create and patch, including MCP. `variantAxes` is read-only metadata on the collection. Schemas that omit these keys keep their stored fingerprint and indexes. See [ADR-0024](./.project/ADR-0024-entity-v3-pim-keys.md).

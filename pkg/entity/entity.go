@@ -50,16 +50,27 @@ type Collection struct {
 	Name   string  `json:"name"`
 	PII    bool    `json:"pii,omitempty"`
 	Fields []Field `json:"fields"`
+
+	Indexes           []CollectionIndex `json:"-"`
+	AttributeSets     []AttributeSet    `json:"attributeSets,omitempty"`
+	AttributeSetField string            `json:"attributeSetField,omitempty"`
+	AttributesField   string            `json:"attributesField,omitempty"`
+	VariantAxes       []string          `json:"variantAxes,omitempty"`
+
+	attributeBinding bool
 }
 
 // Field describes a single typed field inside a Collection.
 type Field struct {
-	Name     string   `json:"name"`
-	Type     string   `json:"type"`
-	Required bool     `json:"required,omitempty"`
-	PII      bool     `json:"pii,omitempty"`
-	Values   []string `json:"values,omitempty"`
-	Options  []Option `json:"options,omitempty"`
+	Name       string   `json:"name"`
+	Type       string   `json:"type"`
+	Required   bool     `json:"required,omitempty"`
+	PII        bool     `json:"pii,omitempty"`
+	Values     []string `json:"values,omitempty"`
+	Options    []Option `json:"options,omitempty"`
+	Unique     bool     `json:"-"`
+	UniqueWith []string `json:"uniqueWith,omitempty"`
+	ForeignKey string   `json:"-"`
 }
 
 // Option is an enum choice in the reference Entity v3 format.
@@ -138,6 +149,14 @@ func (Gate) ParseAndValidate(raw json.RawMessage) (Model, string, error) {
 			}
 		}
 	}
+	if err := markAttributeBindings(raw, &m); err != nil {
+		return Model{}, "", err
+	}
+	for _, col := range m.Collections {
+		if err := validatePIM(col); err != nil {
+			return Model{}, "", err
+		}
+	}
 	fp, err := FingerprintV3(m)
 	if err != nil {
 		return Model{}, "", err
@@ -192,6 +211,9 @@ func (m Model) ValidateRecord(collection string, data map[string]any, isPatch bo
 	fieldMap := make(map[string]Field, len(col.Fields))
 	for _, f := range col.Fields {
 		fieldMap[f.Name] = f
+		if f.ForeignKey != "" {
+			fieldMap[f.ForeignKey] = f
+		}
 	}
 	for k, v := range data {
 		f, exists := fieldMap[k]
@@ -222,6 +244,9 @@ func (m Model) ValidateRecord(collection string, data map[string]any, isPatch bo
 		} else if err := validateFieldType(k, f.Type, v); err != nil {
 			return err
 		}
+	}
+	if _, err := m.PrepareAttributes(collection, data, isPatch); err != nil {
+		return err
 	}
 	if !isPatch {
 		for _, f := range col.Fields {

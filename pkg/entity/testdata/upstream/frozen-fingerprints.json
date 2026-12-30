@@ -1,0 +1,44 @@
+{
+  "note": "Fingerprints frozen before the additive uniqueWith, attributeSets and variantAxes keys. starter-horeca lives in a separate repository; its frozen fingerprint is recorded here and recomputed by tools/test_pim.py from ENTITY_HORECA_MODEL when that file is available.",
+  "models": [
+    {
+      "model": "examples/v3/cms.json",
+      "fingerprint": "3:754139fb7db3736c85f50b5b1eede4a3fca5d0cdcd455051490186cb64b535e4"
+    },
+    {
+      "model": "examples/v3/crm-pim.json",
+      "fingerprint": "3:5fcf3903612dbc4b304cc3522de0bc7703d005c1992a83e712cc51e64d9f0f9b"
+    },
+    {
+      "model": "examples/v3/cabinets/linktree-invites.entity.json",
+      "fingerprint": "3:b9b3895a4d0235be00271320c1c64fc68f002910e26594666fb674c66b570b2a"
+    },
+    {
+      "model": "examples/v3/cabinets/modular-crm.entity.json",
+      "fingerprint": "3:bbae1ec658e44f42efefef0330e4b5eaee20e59211d964ca0793c9aa4a22998b"
+    },
+    {
+      "model": "examples/v3/cabinets/restaurant-pim.entity.json",
+      "fingerprint": "3:ea473135c5c9e27050728057f34d5d6537506147dc263c80e3f5a2aa302be199"
+    },
+    {
+      "model": "examples/v3/cabinets/smarthome-homelab.entity.json",
+      "fingerprint": "3:3bea6e9444f78ad1f834bae6c549b19f5ac2c48adb0049a3da7232c6e9c8101e"
+    },
+    {
+      "model": "examples/v3/cabinets/starter-cms.entity.json",
+      "fingerprint": "3:ce34d2f6db625210ab7b8acc4fdfc582e0b1d0e87eef3dd11f999340be3c8b7f"
+    },
+    {
+      "model": "v3/conformance/model.json",
+      "fingerprint": "3:1f4e01ebd28423ee8d61ee7329353f732fe37669d6ce50b4a07bf24e41e66733"
+    },
+    {
+      "model": "v3/conformance/renamed.json",
+      "fingerprint": "3:fde4795d0bc886ce50e44854d6b37fe32c58b2347f7e7c595a598ee9f83cd347"
+    }
+  ],
+  "starterHoreca": {
+    "fingerprint": "3:2fff89856e0c7d3fabce533a31b13343d0669348fb44c9bf4a4857baaacddc0d"
+  }
+}

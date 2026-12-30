@@ -1,0 +1,7 @@
+{
+  "note": "Fingerprints computed by smarty-cab/entity tools/entity.py at 26b9d5e with --fingerprint.",
+  "models": [
+    {"model": "examples/v3/pim/catalog.entity.json", "fingerprint": "3:7401e3247d8289899d915be0f00d36bae0e60691e7f8fe286981a28303e60d6c"},
+    {"model": "examples/v3/pim/fleet.entity.json", "fingerprint": "3:6efdc8b42f461aae84374bf9b93c04a1fd7b92bf2b0597d27a812cfb83bb50f9"}
+  ]
+}
