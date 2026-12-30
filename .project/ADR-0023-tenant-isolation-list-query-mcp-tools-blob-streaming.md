@@ -40,7 +40,7 @@ Downstream hosts such as `fastygo/core` isolate tenants themselves: they check r
 
 - `ports.BlobStreamStore` adds `PutBlobStream(ctx, io.Reader) (digest string, size int64, err error)`, `OpenBlob(ctx, digest) (io.ReadCloser, error)`, and idempotent `DeleteBlob(ctx, digest) error`. It is a separate optional interface so existing `MediaStore` implementations keep compiling.
 - The sha256 digest is computed while reading. `PutBlob` is a thin wrapper over `PutBlobStream`.
-- Limit: blobs live in a BLOB (SQLite), BYTEA (PostgreSQL), or LONGBLOB (MariaDB) column bound as one parameter through `database/sql`. The SQL drivers therefore buffer each blob in memory when writing and when opening it. `SetMaxBlobBytes(n)` on each driver caps the accepted size and returns `domain.ErrBlobTooLarge`; the default is no limit, as before.
+- Limit: blobs live in a BLOB (SQLite), BYTEA (PostgreSQL), or LONGBLOB (MariaDB) column bound as one parameter through `database/sql`. The SQL drivers therefore buffer each blob in memory when writing and when opening it. `SetMaxBlobBytes(n)` on each driver caps the accepted size and returns `domain.ErrBlobTooLarge`; the default is no limit, as before. MariaDB also limits a blob to its `max_allowed_packet` (16 MiB by default), so the 40 MB contract case falls back to 8 MB when the server reports that limit.
 - `migrate.CopyMedia` and media verification stream through `BlobStreamStore` when both stores implement it, and fall back to `[]byte` otherwise.
 
 ## Consequences
