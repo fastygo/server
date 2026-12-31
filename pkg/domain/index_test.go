@@ -32,8 +32,13 @@ func TestIndexValues(t *testing.T) {
 	if _, ok := spec.LookupKey(); ok {
 		t.Fatal("arity")
 	}
-	if _, ok := spec.Key(map[string]any{"f": "  "}); ok {
-		t.Fatal("blank")
+	blank, ok := spec.Key(map[string]any{"f": "  "})
+	empty, emptyOK := spec.Key(map[string]any{"f": ""})
+	if !ok || !emptyOK || blank != empty {
+		t.Fatal("blank and empty values must normalize to the same index key")
+	}
+	if _, ok := spec.Key(map[string]any{"f": nil}); ok {
+		t.Fatal("null")
 	}
 	if _, ok := spec.Key(map[string]any{}); ok {
 		t.Fatal("missing")

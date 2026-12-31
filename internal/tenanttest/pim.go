@@ -108,6 +108,7 @@ func RunPIMKeys(t *testing.T, open func(*testing.T) ports.Store) {
 		t.Fatal(err)
 	}
 	nullAndPatch(t, open)
+	emptyUniqueWith(t, open)
 
 	pb := domain.WithTenant(domain.NewTokenPrincipal("b", domain.CapRecordsWrite), "b")
 	_, err = svc.CreateRecord(ctx, pb, "ten", "deals", "same", map[string]any{"title": "b"})

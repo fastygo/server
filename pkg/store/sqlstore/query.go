@@ -34,6 +34,10 @@ func (s *Store) QueryRecords(ctx context.Context, datasetID, collection string, 
 		for _, f := range q.FilterFields() {
 			want := q.Filter[f]
 			if spec, ok := plainIndex(specs, f); ok {
+				// Preserve query filter semantics, where empty filtered values do not match.
+				if want == "" {
+					return domain.Page{Records: []domain.Record{}}, nil
+				}
 				key, valid := spec.LookupKey(want)
 				if !valid {
 					return domain.Page{Records: []domain.Record{}}, nil

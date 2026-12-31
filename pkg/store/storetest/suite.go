@@ -18,6 +18,7 @@ type Factory func(t *testing.T) ports.Store
 func RunContractSuite(t *testing.T, newStore Factory) {
 	t.Helper()
 	runIndexSuite(t, newStore)
+	runEmptyIndexSuite(t, newStore)
 	runQueueSuite(t, newStore)
 	runQuerySuite(t, newStore)
 	runSyncSuite(t, newStore)

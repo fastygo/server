@@ -76,10 +76,20 @@ func NormalizeValue(mode, v string) string {
 	return v
 }
 
+// keyValue renders a scalar key part. Unlike IndexValue, which other callers use
+// for tenant checks, guards and filters, an empty string is a present key value.
+func keyValue(v any) (string, bool) {
+	if str, ok := v.(string); ok {
+		return str, true
+	}
+	return IndexValue(v)
+}
+
 // Key returns the index key for data, or false when the record is not indexed.
+// A null or missing key part excludes the record; an empty string is indexed.
 func (s IndexSpec) Key(data map[string]any) (string, bool) {
 	for f, want := range s.Where {
-		got, ok := IndexValue(data[f])
+		got, ok := keyValue(data[f])
 		if !ok || got != want {
 			return "", false
 		}
@@ -98,15 +108,11 @@ func (s IndexSpec) LookupKey(values ...any) (string, bool) {
 	}
 	parts := make([]string, len(values))
 	for i, v := range values {
-		str, ok := IndexValue(v)
+		str, ok := keyValue(v)
 		if !ok {
 			return "", false
 		}
-		str = NormalizeValue(s.Normalize[s.Fields[i]], str)
-		if str == "" {
-			return "", false
-		}
-		parts[i] = str
+		parts[i] = NormalizeValue(s.Normalize[s.Fields[i]], str)
 	}
 	raw, _ := json.Marshal(parts)
 	sum := sha256.Sum256(raw)

@@ -103,7 +103,10 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if err := s.upgradeTombstones(ctx); err != nil {
 		return err
 	}
-	return s.createExtensions(ctx)
+	if err := s.createExtensions(ctx); err != nil {
+		return err
+	}
+	return s.upgradeEmptyIndexes(ctx)
 }
 
 func (s *Store) upgradeSchema(ctx context.Context) error {
