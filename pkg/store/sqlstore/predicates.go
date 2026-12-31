@@ -123,17 +123,24 @@ func (s *Store) rangeSQL(field string, from, to *string) (string, []any, error) 
 		num = "(CASE WHEN json_type(r.data_json, " + path + ") IN ('integer', 'real') THEN json_extract(r.data_json, " + path + ") END)"
 		text = "(CASE WHEN json_type(r.data_json, " + path + ") = 'text' THEN json_extract(r.data_json, " + path + ") END)"
 	}
+	boundCast := "CAST(? AS REAL)"
+	switch s.dialect.Name() {
+	case "postgres":
+		boundCast = "CAST(? AS NUMERIC)"
+	case "mariadb":
+		boundCast = "CAST(? AS DECIMAL(38, 10))"
+	}
 	numParts := []string{num + " IS NOT NULL"}
 	textParts := []string{text + " IS NOT NULL"}
 	var numArgs, textArgs []any
 	if from != nil {
-		numParts = append(numParts, num+" >= CAST(? AS REAL)")
+		numParts = append(numParts, num+" >= "+boundCast)
 		numArgs = append(numArgs, *from)
 		textParts = append(textParts, text+" >= ?")
 		textArgs = append(textArgs, *from)
 	}
 	if to != nil {
-		numParts = append(numParts, num+" < CAST(? AS REAL)")
+		numParts = append(numParts, num+" < "+boundCast)
 		numArgs = append(numArgs, *to)
 		textParts = append(textParts, text+" < ?")
 		textArgs = append(textArgs, *to)
