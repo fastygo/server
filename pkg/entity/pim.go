@@ -47,6 +47,8 @@ type Attribute struct {
 	Currency  string   `json:"currency,omitempty"`
 	Options   []Option `json:"options,omitempty"`
 	Values    []string `json:"values,omitempty"`
+
+	nullDefault bool
 }
 
 // CollectionIndex is an index declared on a collection in the Entity v3 document.
@@ -64,6 +66,21 @@ func (a Attribute) enumValues() []string {
 		out = append(out, o.Value)
 	}
 	return out
+}
+
+// UnmarshalJSON records an explicit null default, which differs from an absent default.
+func (a *Attribute) UnmarshalJSON(raw []byte) error {
+	type plain Attribute
+	if err := json.Unmarshal(raw, (*plain)(a)); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	_, declared := fields["default"]
+	a.nullDefault = declared && a.Default == nil
+	return nil
 }
 
 func invalid(format string, args ...any) error {
@@ -199,7 +216,7 @@ func validatePIM(col Collection) error {
 }
 
 func checkAttributeSchema(a Attribute) error {
-	if a.Required && a.Default != nil {
+	if a.Required && (a.Default != nil || a.nullDefault) {
 		return invalid("required attribute %q cannot have a default", a.Name)
 	}
 	if a.Type == "enum" {
@@ -353,19 +370,22 @@ func (m Model) PrepareAttributes(collection string, data map[string]any, patch b
 		}
 	}
 	if chosen != nil && !patch {
+		filled := false
 		for _, a := range chosen.Attributes {
 			if _, ok := values[a.Name]; ok {
 				continue
 			}
-			if a.Default != nil {
+			if a.Default != nil || a.nullDefault {
 				values[a.Name] = a.Default
+				filled = true
 				continue
 			}
 			if a.Required {
 				return data, invalid("missing attribute: %s", a.Name)
 			}
 		}
-		if len(values) > 0 || present {
+		// Preserve an absent or null attributes object when no defaults were filled.
+		if filled {
 			if data == nil {
 				data = map[string]any{}
 			}
