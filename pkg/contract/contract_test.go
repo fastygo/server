@@ -110,7 +110,7 @@ func TestEntityV3Contract(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{
-		`{"version":3,"name":"x","collections":[{"name":"c","fields":[]}]}`,
+		`{"$schema":"urn:wrong:entity:3","version":3,"name":"x","collections":[{"name":"c","fields":[]}]}`,
 		`{"$schema":"urn:smarty-cab:entity:3","version":2,"name":"x","collections":[{"name":"c","fields":[]}]}`,
 		`{"$schema":"urn:smarty-cab:entity:3","version":3,"collections":[{"name":"c","fields":[]}]}`,
 		`{"$schema":"urn:smarty-cab:entity:3","version":3,"name":"x","collections":[{"name":"c","fields":[{"name":"s","type":"enum","options":[{"value":"a"},{"value":"a"}]}]}]}`,

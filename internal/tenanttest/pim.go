@@ -55,20 +55,20 @@ func RunPIMKeys(t *testing.T, open func(*testing.T) ports.Store) {
 		})
 		return err
 	}
-	if err := product("p1", "t1", "A-1"); err != nil {
+	if err := product("p1", "01ARZ3NDEKTSV4RRFFQ69G5FAV", "A-1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := product("p2", "t1", "A-1"); !errors.Is(err, domain.ErrDuplicate) {
+	if err := product("p2", "01ARZ3NDEKTSV4RRFFQ69G5FAV", "A-1"); !errors.Is(err, domain.ErrDuplicate) {
 		t.Fatalf("same tenant sku: %v", err)
 	}
-	if err := product("p3", "t2", "A-1"); err != nil {
+	if err := product("p3", "01ARZ3NDEKTSV4RRFFQ69G5FAW", "A-1"); err != nil {
 		t.Fatalf("same sku in another tenant: %v", err)
 	}
-	if err := product("p4", "t1", "A-2"); err != nil {
+	if err := product("p4", "01ARZ3NDEKTSV4RRFFQ69G5FAV", "A-2"); err != nil {
 		t.Fatal(err)
 	}
 	_, err = svc.CreateRecord(ctx, admin, "pim", "products", "p5", map[string]any{
-		"tenantId": "t1", "sku": "A-3", "title": "Shirt", "family": "grocery",
+		"tenantId": "01ARZ3NDEKTSV4RRFFQ69G5FAV", "sku": "A-3", "title": "Shirt", "family": "grocery",
 		"attributes": map[string]any{"weightKg": "1.250"},
 	})
 	if err != nil {
@@ -83,7 +83,7 @@ func RunPIMKeys(t *testing.T, open func(*testing.T) ports.Store) {
 		t.Fatalf("default not applied: %+v", gotRec.Data)
 	}
 	_, err = svc.CreateRecord(ctx, admin, "pim", "products", "p6", map[string]any{
-		"tenantId": "t1", "sku": "A-4", "title": "Shirt", "family": "apparel",
+		"tenantId": "01ARZ3NDEKTSV4RRFFQ69G5FAV", "sku": "A-4", "title": "Shirt", "family": "apparel",
 		"attributes": map[string]any{"color": "green", "size": "m"},
 	})
 	if !errors.Is(err, domain.ErrValidation) {
@@ -91,7 +91,7 @@ func RunPIMKeys(t *testing.T, open func(*testing.T) ports.Store) {
 	}
 
 	h := mcp.NewHandler(svc, func(*http.Request) domain.Principal { return admin })
-	body := "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"records.create\",\"arguments\":{\"datasetId\":\"pim\",\"collection\":\"products\",\"id\":\"p7\",\"data\":{\"tenantId\":\"t1\",\"sku\":\"A-5\",\"title\":\"Shirt\",\"family\":\"apparel\",\"attributes\":{\"color\":\"red\"}}}}}"
+	body := "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"records.create\",\"arguments\":{\"datasetId\":\"pim\",\"collection\":\"products\",\"id\":\"p7\",\"data\":{\"tenantId\":\"01ARZ3NDEKTSV4RRFFQ69G5FAV\",\"sku\":\"A-5\",\"title\":\"Shirt\",\"family\":\"apparel\",\"attributes\":{\"color\":\"red\"}}}}}"
 	out := rpc(t, h, body)
 	if !strings.Contains(out, "missing attribute") {
 		t.Fatalf("mcp attribute error: %s", out)

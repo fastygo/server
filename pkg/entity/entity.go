@@ -51,6 +51,10 @@ type Collection struct {
 	PII    bool    `json:"pii,omitempty"`
 	Fields []Field `json:"fields"`
 
+	IDStrategy        string            `json:"-"`
+	Timestamps        bool              `json:"-"`
+	Versioned         bool              `json:"-"`
+	Singleton         bool              `json:"-"`
 	Indexes           []CollectionIndex `json:"-"`
 	AttributeSets     []AttributeSet    `json:"attributeSets,omitempty"`
 	AttributeSetField string            `json:"attributeSetField,omitempty"`
@@ -71,6 +75,23 @@ type Field struct {
 	Unique     bool     `json:"-"`
 	UniqueWith []string `json:"uniqueWith,omitempty"`
 	ForeignKey string   `json:"-"`
+
+	Nullable      bool           `json:"-"`
+	HasDefault    bool           `json:"-"`
+	Default       any            `json:"-"`
+	Format        string         `json:"-"`
+	MinLength     *int           `json:"-"`
+	MaxLength     *int           `json:"-"`
+	Minimum       *int64         `json:"-"`
+	Maximum       *int64         `json:"-"`
+	Precision     int            `json:"-"`
+	Scale         int            `json:"-"`
+	Currency      string         `json:"-"`
+	CurrencyField string         `json:"-"`
+	Schema        map[string]any `json:"-"`
+	Target        string         `json:"-"`
+	OnDelete      string         `json:"-"`
+	Through       string         `json:"-"`
 }
 
 // Option is an enum choice in the reference Entity v3 format.
@@ -96,6 +117,7 @@ type Gate struct{}
 func NewGate() Gate { return Gate{} }
 
 // ParseAndValidate validates raw Entity v3 JSON and returns the parsed Model and 3:<sha256> fingerprint.
+// Per Entity v3, $schema is optional; when present it must equal SchemaURI.
 func (Gate) ParseAndValidate(raw json.RawMessage) (Model, string, error) {
 	if len(raw) == 0 {
 		return Model{}, "", fmt.Errorf("%w: empty entity model", domain.ErrValidation)
@@ -104,8 +126,8 @@ func (Gate) ParseAndValidate(raw json.RawMessage) (Model, string, error) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return Model{}, "", fmt.Errorf("%w: invalid entity JSON: %v", domain.ErrValidation, err)
 	}
-	if m.Schema != SchemaURI || m.Version != 3 {
-		return Model{}, "", fmt.Errorf("%w: expected $schema=%q and version=3", domain.ErrValidation, SchemaURI)
+	if (m.Schema != "" && m.Schema != SchemaURI) || m.Version != 3 {
+		return Model{}, "", fmt.Errorf("%w: expected $schema=%q (optional) and version=3", domain.ErrValidation, SchemaURI)
 	}
 	if strings.TrimSpace(m.Name) == "" {
 		return Model{}, "", fmt.Errorf("%w: entity model name is required", domain.ErrValidation)
@@ -203,11 +225,30 @@ func (m Model) CollectionByName(name string) (Collection, bool) {
 }
 
 // ValidateRecord enforces required fields, unknown-field rejection, and enum/type constraints.
+// For full Entity v3 models (collections declaring idStrategy), it delegates to ValidateRecordMode
+// in ModeCreate or ModePatch and writes any applied defaults back into data.
 func (m Model) ValidateRecord(collection string, data map[string]any, isPatch bool) error {
 	col, ok := m.CollectionByName(collection)
 	if !ok {
 		return fmt.Errorf("%w: unknown collection %q", domain.ErrNotFound, collection)
 	}
+	if col.IDStrategy != "" {
+		mode := ModeCreate
+		if isPatch {
+			mode = ModePatch
+		}
+		out, err := m.ValidateRecordMode(collection, data, mode)
+		if err != nil {
+			return err
+		}
+		if !isPatch {
+			for k, v := range out {
+				data[k] = v
+			}
+		}
+		return nil
+	}
+
 	fieldMap := make(map[string]Field, len(col.Fields))
 	for _, f := range col.Fields {
 		fieldMap[f.Name] = f
@@ -226,22 +267,15 @@ func (m Model) ValidateRecord(collection string, data map[string]any, isPatch bo
 			}
 			continue
 		}
-		if f.Type == "enum" {
-			sv, ok := v.(string)
-			if !ok {
-				return fmt.Errorf("%w: enum field %q must be string", domain.ErrValidation, k)
+		if f.Type == "manyToMany" {
+			if _, err := normalizeManyToMany(k, v); err != nil {
+				return err
 			}
-			matched := false
-			for _, allowed := range f.EnumValues() {
-				if allowed == sv {
-					matched = true
-					break
-				}
+		} else if f.Type == "belongsTo" {
+			if _, ok := v.(string); !ok {
+				return fmt.Errorf("%w: field %q expects belongsTo, got %T", domain.ErrValidation, k, v)
 			}
-			if !matched {
-				return fmt.Errorf("%w: invalid enum value %q for %q", domain.ErrValidation, sv, k)
-			}
-		} else if err := validateFieldType(k, f.Type, v); err != nil {
+		} else if err := validateScalarFieldValue(f, v); err != nil {
 			return err
 		}
 	}
@@ -250,13 +284,18 @@ func (m Model) ValidateRecord(collection string, data map[string]any, isPatch bo
 	}
 	if !isPatch {
 		for _, f := range col.Fields {
+			wire := storedName(f)
+			v, present := data[wire]
+			if !present && f.HasDefault {
+				data[wire] = deepCopyPortable(f.Default)
+				continue
+			}
 			if f.Required {
-				v, present := data[f.Name]
 				if !present || v == nil {
-					return fmt.Errorf("%w: required field %q missing in %q", domain.ErrValidation, f.Name, collection)
+					return fmt.Errorf("%w: required field %q missing in %q", domain.ErrValidation, wire, collection)
 				}
 				if sv, ok := v.(string); ok && strings.TrimSpace(sv) == "" {
-					return fmt.Errorf("%w: required field %q cannot be empty", domain.ErrValidation, f.Name)
+					return fmt.Errorf("%w: required field %q cannot be empty", domain.ErrValidation, wire)
 				}
 			}
 		}
@@ -306,50 +345,4 @@ func (c Collection) StripPII(data map[string]any) map[string]any {
 		out[k] = v
 	}
 	return out
-}
-
-func validateFieldType(name, fieldType string, val any) error {
-	switch fieldType {
-	case "string", "text", "email", "url", "ulid", "date", "datetime", "timestamp", "relation", "decimal", "belongsTo":
-		if _, ok := val.(string); !ok {
-			return fmt.Errorf("%w: field %q expects %s, got %T", domain.ErrValidation, name, fieldType, val)
-		}
-	case "boolean":
-		if _, ok := val.(bool); !ok {
-			return fmt.Errorf("%w: field %q expects boolean, got %T", domain.ErrValidation, name, val)
-		}
-	case "manyToMany":
-		switch val.(type) {
-		case []any, []string:
-			return nil
-		}
-		return fmt.Errorf("%w: field %q expects manyToMany list, got %T", domain.ErrValidation, name, val)
-	case "integer", "money":
-		switch n := val.(type) {
-		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
-			return nil
-		case float64:
-			if n != float64(int64(n)) {
-				return fmt.Errorf("%w: field %q expects integer, got %v", domain.ErrValidation, name, val)
-			}
-			return nil
-		case json.Number:
-			if _, err := n.Int64(); err != nil {
-				return fmt.Errorf("%w: field %q expects integer, got %v", domain.ErrValidation, name, val)
-			}
-			return nil
-		default:
-			return fmt.Errorf("%w: field %q expects integer, got %T", domain.ErrValidation, name, val)
-		}
-	case "number":
-		switch val.(type) {
-		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64, json.Number:
-			return nil
-		default:
-			return fmt.Errorf("%w: field %q expects number, got %T", domain.ErrValidation, name, val)
-		}
-	case "json":
-		return nil
-	}
-	return nil
 }

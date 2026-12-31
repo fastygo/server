@@ -37,6 +37,7 @@
 - Migration copies unresolved sync conflicts and record ancestry, and `migrate.Verify` compares both.
 - Full REST snapshot exports are limited to one at a time by default (`httpapi.Config.MaxSnapshotExports`, ADR-0022).
 
+- Full Entity v3 record validation conformance (`ParsePortableJSON`, `ValidateRecordMode` for `read`/`create`/`patch`, optional `$schema`, defaults, closed JSON sub-schemas, relation ID and uniqueness checks; ADR-0027).
+
 ## Planned / Not Yet Implemented
 - Direct dependency on `go.laravel.com` runtime (standalone binary currently serves pure `net/http`; host apps mount via `pkg/mount`).
-- Full conformance with the `fastygo/entity` reference: optional `$schema`, reference fingerprint, formats, defaults, and relation semantics.
