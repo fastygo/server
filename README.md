@@ -94,6 +94,22 @@ go run ./cmd/fastygo-server --offline=false --credentials ./credentials.json
 `credentials.json` is an array of `{"token", "id", "grants": [{"dataset", "role": "read|write|admin", "pii"}]}`.
 Alternatively set `FASTYGO_SERVER_BEARER_TOKEN` and `FASTYGO_SERVER_BEARER_GRANTS` (a JSON grants array).
 
+### Custom authentication
+
+Embedded hosts can replace the default static-token authentication for REST and `/mcp`:
+
+```go
+a := httpapi.AuthenticatorFunc(func(r *http.Request) (domain.Principal, error) {
+    // Validate the request and return a principal, optionally wrapped with domain.WithTenant.
+    return nil, domain.ErrUnauthenticated
+})
+h := httpapi.NewHandler(svc, cfg, httpapi.WithAuthenticator(a))
+// mount.Mount(mux, svc, cfg, httpapi.WithAuthenticator(a)) accepts the same option.
+standaloneMCP := mcp.NewHandler(svc, httpapi.PrincipalFunc(a))
+```
+
+Without this option, `httpapi.StaticTokens(cfg)` provides the existing static bearer-token behavior, including the standalone binary. No credentials (`domain.ErrUnauthenticated`) and invalid credentials (`domain.ErrInvalidCredentials`) return 401; an authenticated but forbidden caller (`domain.ErrForbidden`) returns 403. Authentication error responses do not reveal which check failed. The `fastygo/auth` guard will implement `httpapi.Authenticator`; the server does not depend on `fastygo/auth` or `go.laravel.com`. See [ADR-0026](./.project/ADR-0026-authentication-port.md).
+
 ### Entity v3 PIM keys
 
 Entity v3 documents may declare field `uniqueWith` and collection `attributeSets`, `attributeSetField`, `attributesField` and `variantAxes`. `uniqueWith: ["tenant_id"]` makes a field unique within each tenant. The server enforces that key with a unique logical index named as the upstream DDL index. Attribute values in `attributesField` are validated on create and patch, including MCP. `variantAxes` is read-only metadata on the collection. Schemas that omit these keys keep their stored fingerprint and indexes. See [ADR-0024](./.project/ADR-0024-entity-v3-pim-keys.md).

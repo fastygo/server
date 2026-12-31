@@ -19,11 +19,11 @@ type MuxRegistrar interface {
 
 // Mount attaches fastygo/server's standard http.Handler onto any host router (SSR starter, CMS, CRM).
 // It logs a warning for compatible modules that were not mounted with MountModules.
-func Mount(mux MuxRegistrar, svc *service.CoreService, cfg httpapi.Config) *httpapi.Handler {
+func Mount(mux MuxRegistrar, svc *service.CoreService, cfg httpapi.Config, opts ...httpapi.Option) *httpapi.Handler {
 	if err := CheckMounts(context.Background(), svc); err != nil {
 		slog.Warn("fastygo: unmounted modules run without indexes and write guards", "error", err)
 	}
-	h := httpapi.NewHandler(svc, cfg)
+	h := httpapi.NewHandler(svc, cfg, opts...)
 	mux.Handle("/", h)
 	return h
 }

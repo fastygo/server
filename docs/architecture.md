@@ -9,6 +9,7 @@ flowchart TD
   REST --> MCP[pkg/mcp]
   REST --> Core[pkg/service CoreService]
   MCP --> Core
+  Auth[fastygo/auth] -. implements authenticator .-> REST
   CMS[fastygo/cms] --> Core
   CRM[fastygo/crm] --> Core
   Core --> Entity[pkg/entity]
@@ -40,9 +41,15 @@ flowchart TD
 | `pkg/mount` | Attaches the handler to a host router and mounts modules on datasets |
 | `pkg/contract` | Golden contract tests for Entity v3, REST, OpenAPI, and MCP |
 
+## Authentication
+
+`pkg/httpapi` defines `Authenticator.Authenticate(*http.Request) (domain.Principal, error)`. The default is `httpapi.StaticTokens(cfg)`, which uses a separate restricted variant for `/mcp` unless the credential grants full MCP access. `httpapi.WithAuthenticator` replaces it for REST and `/mcp`, and `mount.Mount` forwards that option. A standalone MCP handler uses `httpapi.PrincipalFunc(a)` or `mcp.WithAuthenticator(a)`. A configured custom authenticator has no fallback. The returned principal, including one wrapped with `domain.WithTenant`, goes to `CoreService`, which enforces capabilities and tenancy.
+
+`fastygo/auth` will implement this port and depends on `fastygo/server`; the server does not import `fastygo/auth` or `go.laravel.com`. API key generation (256-bit), prefix lookup, constant-time verification and explicit `pii.read` grants for those keys belong to `fastygo/auth`. See [ADR-0026](../.project/ADR-0026-authentication-port.md).
+
 ## Write path
 
-1. The transport resolves a principal from the bearer credential.
+1. The transport resolves a principal through `httpapi.Authenticator` (by default, static bearer credentials).
 2. `CoreService` checks the capability on the target dataset.
 3. The record is validated against the cached Entity v3 model.
 4. Generic writes pass the write guards of every module mounted on that dataset.

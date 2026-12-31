@@ -25,30 +25,42 @@ type Config struct {
 
 // Handler exposes CoreService over standard net/http (zero framework coupling).
 type Handler struct {
-	svc   *service.CoreService
-	cfg   Config
-	creds []credential
-	mcp   *mcp.Handler
-	mux   *http.ServeMux
+	svc        *service.CoreService
+	cfg        Config
+	auth       Authenticator
+	mcpAuth    Authenticator
+	customAuth bool
+	mcp        *mcp.Handler
+	mux        *http.ServeMux
 
 	exports chan struct{}
 }
 
-func NewHandler(svc *service.CoreService, cfg Config) *Handler {
+// NewHandler creates the REST and MCP transport. Without options it uses StaticTokens(cfg).
+func NewHandler(svc *service.CoreService, cfg Config, opts ...Option) *Handler {
 	if strings.TrimSpace(cfg.BasePath) == "" {
 		cfg.BasePath = "/api/v1"
 	}
 	cfg.BasePath = strings.TrimRight(cfg.BasePath, "/")
+	static := StaticTokens(cfg)
 	h := &Handler{
-		svc:   svc,
-		cfg:   cfg,
-		creds: compileCredentials(cfg),
-		mux:   http.NewServeMux(),
+		svc:     svc,
+		cfg:     cfg,
+		auth:    static,
+		mcpAuth: static.MCP(),
+		mux:     http.NewServeMux(),
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(h)
+		}
 	}
 	h.exports = exportSlots(cfg.MaxSnapshotExports)
-	h.mcp = mcp.NewHandler(svc, func(r *http.Request) domain.Principal {
-		return h.resolveMCPPrincipal(r)
-	})
+	if h.customAuth {
+		h.mcp = mcp.NewHandler(svc, nil, mcp.WithAuthenticator(h.mcpAuth))
+	} else {
+		h.mcp = mcp.NewHandler(svc, PrincipalFunc(h.mcpAuth))
+	}
 	h.registerRoutes()
 	return h
 }
@@ -78,7 +90,7 @@ func (h *Handler) registerRoutes() {
 		})
 	})
 
-	h.mux.HandleFunc("GET "+bp+"/openapi.yaml", func(w http.ResponseWriter, r *http.Request) {
+	h.protected("GET "+bp+"/openapi.yaml", func(w http.ResponseWriter, r *http.Request) {
 		doc, err := h.svc.BuildOpenAPI(r.Context(), h.resolvePrincipal(r), bp)
 		if err != nil {
 			writeErr(w, err)
@@ -89,7 +101,7 @@ func (h *Handler) registerRoutes() {
 		_, _ = w.Write([]byte(doc))
 	})
 
-	h.mux.HandleFunc("GET "+bp+"/datasets", func(w http.ResponseWriter, r *http.Request) {
+	h.protected("GET "+bp+"/datasets", func(w http.ResponseWriter, r *http.Request) {
 		ds, err := h.svc.ListDatasets(r.Context(), h.resolvePrincipal(r))
 		if err != nil {
 			writeErr(w, err)
@@ -98,7 +110,7 @@ func (h *Handler) registerRoutes() {
 		writeJSON(w, http.StatusOK, map[string]any{"datasets": ds})
 	})
 
-	h.mux.HandleFunc("POST "+bp+"/datasets", func(w http.ResponseWriter, r *http.Request) {
+	h.protected("POST "+bp+"/datasets", func(w http.ResponseWriter, r *http.Request) {
 		var ds domain.Dataset
 		if err := json.NewDecoder(r.Body).Decode(&ds); err != nil {
 			writeErr(w, domain.ErrValidation)
@@ -112,7 +124,7 @@ func (h *Handler) registerRoutes() {
 		writeJSON(w, http.StatusCreated, out)
 	})
 
-	h.mux.HandleFunc("PUT "+bp+"/datasets/{dataset}/schema", func(w http.ResponseWriter, r *http.Request) {
+	h.protected("PUT "+bp+"/datasets/{dataset}/schema", func(w http.ResponseWriter, r *http.Request) {
 		var raw json.RawMessage
 		if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
 			writeErr(w, domain.ErrValidation)
@@ -126,7 +138,7 @@ func (h *Handler) registerRoutes() {
 		writeJSON(w, http.StatusOK, out)
 	})
 
-	h.mux.HandleFunc("GET "+bp+"/datasets/{dataset}/collections/{collection}/records", func(w http.ResponseWriter, r *http.Request) {
+	h.protected("GET "+bp+"/datasets/{dataset}/collections/{collection}/records", func(w http.ResponseWriter, r *http.Request) {
 		params := r.URL.Query()
 		if len(params) > 0 {
 			q := domain.Query{Cursor: params.Get("cursor")}
@@ -169,7 +181,7 @@ func (h *Handler) registerRoutes() {
 		writeJSON(w, http.StatusOK, map[string]any{"records": rows})
 	})
 
-	h.mux.HandleFunc("POST "+bp+"/datasets/{dataset}/collections/{collection}/records", func(w http.ResponseWriter, r *http.Request) {
+	h.protected("POST "+bp+"/datasets/{dataset}/collections/{collection}/records", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			ID   string         `json:"id"`
 			Data map[string]any `json:"data"`
@@ -186,7 +198,7 @@ func (h *Handler) registerRoutes() {
 		writeJSON(w, http.StatusCreated, out)
 	})
 
-	h.mux.HandleFunc("GET "+bp+"/datasets/{dataset}/collections/{collection}/records/{id}", func(w http.ResponseWriter, r *http.Request) {
+	h.protected("GET "+bp+"/datasets/{dataset}/collections/{collection}/records/{id}", func(w http.ResponseWriter, r *http.Request) {
 		out, err := h.svc.GetRecord(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("collection"), r.PathValue("id"))
 		if err != nil {
 			writeErr(w, err)
@@ -195,7 +207,7 @@ func (h *Handler) registerRoutes() {
 		writeJSON(w, http.StatusOK, out)
 	})
 
-	h.mux.HandleFunc("PATCH "+bp+"/datasets/{dataset}/collections/{collection}/records/{id}", func(w http.ResponseWriter, r *http.Request) {
+	h.protected("PATCH "+bp+"/datasets/{dataset}/collections/{collection}/records/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Version int64          `json:"version"`
 			Data    map[string]any `json:"data"`
@@ -212,7 +224,7 @@ func (h *Handler) registerRoutes() {
 		writeJSON(w, http.StatusOK, out)
 	})
 
-	h.mux.HandleFunc("DELETE "+bp+"/datasets/{dataset}/collections/{collection}/records/{id}", func(w http.ResponseWriter, r *http.Request) {
+	h.protected("DELETE "+bp+"/datasets/{dataset}/collections/{collection}/records/{id}", func(w http.ResponseWriter, r *http.Request) {
 		tb, err := h.svc.DeleteRecord(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("collection"), r.PathValue("id"))
 		if err != nil {
 			writeErr(w, err)
@@ -221,7 +233,7 @@ func (h *Handler) registerRoutes() {
 		writeJSON(w, http.StatusOK, tb)
 	})
 
-	h.mux.HandleFunc("POST "+bp+"/datasets/{dataset}/indexes", func(w http.ResponseWriter, r *http.Request) {
+	h.protected("POST "+bp+"/datasets/{dataset}/indexes", func(w http.ResponseWriter, r *http.Request) {
 		var spec domain.IndexSpec
 		if err := json.NewDecoder(r.Body).Decode(&spec); err != nil {
 			writeErr(w, domain.ErrValidation)
@@ -234,7 +246,7 @@ func (h *Handler) registerRoutes() {
 		writeJSON(w, http.StatusCreated, spec)
 	})
 
-	h.mux.HandleFunc("GET "+bp+"/datasets/{dataset}/jobs/dead", func(w http.ResponseWriter, r *http.Request) {
+	h.protected("GET "+bp+"/datasets/{dataset}/jobs/dead", func(w http.ResponseWriter, r *http.Request) {
 		jobs, err := h.svc.DeadJobs(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"))
 		if err != nil {
 			writeErr(w, err)
@@ -243,7 +255,7 @@ func (h *Handler) registerRoutes() {
 		writeJSON(w, http.StatusOK, map[string]any{"jobs": jobs})
 	})
 
-	h.mux.HandleFunc("POST "+bp+"/datasets/{dataset}/jobs/dead/{id}/retry", func(w http.ResponseWriter, r *http.Request) {
+	h.protected("POST "+bp+"/datasets/{dataset}/jobs/dead/{id}/retry", func(w http.ResponseWriter, r *http.Request) {
 		if err := h.svc.RetryDeadJob(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("id")); err != nil {
 			writeErr(w, err)
 			return
@@ -251,7 +263,7 @@ func (h *Handler) registerRoutes() {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "requeued"})
 	})
 
-	h.mux.HandleFunc("POST "+bp+"/datasets/{dataset}/actions/{action}", func(w http.ResponseWriter, r *http.Request) {
+	h.protected("POST "+bp+"/datasets/{dataset}/actions/{action}", func(w http.ResponseWriter, r *http.Request) {
 		var input json.RawMessage
 		_ = json.NewDecoder(r.Body).Decode(&input)
 		out, err := h.svc.ExecuteAction(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("action"), input)
@@ -262,7 +274,7 @@ func (h *Handler) registerRoutes() {
 		writeJSON(w, http.StatusOK, out)
 	})
 
-	h.mux.HandleFunc("POST "+bp+"/datasets/{dataset}/mutations/{binding}", func(w http.ResponseWriter, r *http.Request) {
+	h.protected("POST "+bp+"/datasets/{dataset}/mutations/{binding}", func(w http.ResponseWriter, r *http.Request) {
 		var env domain.IntakeEnvelope
 		if err := json.NewDecoder(r.Body).Decode(&env); err != nil {
 			writeErr(w, domain.ErrValidation)
@@ -280,7 +292,7 @@ func (h *Handler) registerRoutes() {
 		writeJSON(w, code, map[string]any{"record": rec, "duplicate": duplicate})
 	})
 
-	h.mux.HandleFunc("GET "+bp+"/datasets/{dataset}/snapshot", func(w http.ResponseWriter, r *http.Request) {
+	h.protected("GET "+bp+"/datasets/{dataset}/snapshot", func(w http.ResponseWriter, r *http.Request) {
 		var since int64
 		if raw := r.URL.Query().Get("since"); raw != "" {
 			v, err := strconv.ParseInt(raw, 10, 64)
@@ -306,7 +318,7 @@ func (h *Handler) registerRoutes() {
 		writeJSON(w, http.StatusOK, snap)
 	})
 
-	h.mux.HandleFunc("GET "+bp+"/datasets/{dataset}/conflicts", func(w http.ResponseWriter, r *http.Request) {
+	h.protected("GET "+bp+"/datasets/{dataset}/conflicts", func(w http.ResponseWriter, r *http.Request) {
 		list, err := h.svc.SyncConflicts(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"))
 		if err != nil {
 			writeErr(w, err)
@@ -315,7 +327,7 @@ func (h *Handler) registerRoutes() {
 		writeJSON(w, http.StatusOK, map[string]any{"conflicts": list})
 	})
 
-	h.mux.HandleFunc("DELETE "+bp+"/datasets/{dataset}/conflicts/{collection}/{id}", func(w http.ResponseWriter, r *http.Request) {
+	h.protected("DELETE "+bp+"/datasets/{dataset}/conflicts/{collection}/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if err := h.svc.ResolveSyncConflict(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("collection"), r.PathValue("id")); err != nil {
 			writeErr(w, err)
 			return
@@ -323,7 +335,7 @@ func (h *Handler) registerRoutes() {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "resolved"})
 	})
 
-	h.mux.HandleFunc("POST "+bp+"/datasets/{dataset}/snapshot", func(w http.ResponseWriter, r *http.Request) {
+	h.protected("POST "+bp+"/datasets/{dataset}/snapshot", func(w http.ResponseWriter, r *http.Request) {
 		var snap domain.Snapshot
 		if err := json.NewDecoder(r.Body).Decode(&snap); err != nil {
 			writeErr(w, domain.ErrValidation)

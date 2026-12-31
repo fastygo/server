@@ -45,6 +45,9 @@ type Handler struct {
 	svc       *service.CoreService
 	principal func(r *http.Request) domain.Principal
 
+	customAuth    bool
+	authenticator Authenticator
+
 	providers []ToolProvider
 	provided  map[string]providedTool
 	err       error
@@ -85,12 +88,36 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeRPC(w, rpcResponse{JSONRPC: "2.0", Error: &rpcError{Code: -32603, Message: h.err.Error()}})
 		return
 	}
+	var p domain.Principal
+	if h.customAuth {
+		var err error
+		if isNil(h.authenticator) {
+			err = domain.ErrUnauthorized
+		} else {
+			p, err = h.authenticator.Authenticate(r)
+		}
+		if err == nil && isNil(p) {
+			err = domain.ErrUnauthorized
+		}
+		if err != nil {
+			writeMCPAuthError(w, nil, err)
+			return
+		}
+	}
 	var req rpcRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeRPC(w, rpcResponse{JSONRPC: "2.0", Error: &rpcError{Code: -32700, Message: "parse error"}})
 		return
 	}
-	p := h.principal(r)
+	if !h.customAuth {
+		holder := &authErrorHolder{}
+		r = r.WithContext(context.WithValue(r.Context(), authErrorKey{}, holder))
+		p = h.principal(r)
+		if holder.err != nil {
+			writeMCPAuthError(w, req.ID, holder.err)
+			return
+		}
+	}
 	if p == nil {
 		w.WriteHeader(http.StatusUnauthorized)
 		writeRPC(w, rpcResponse{JSONRPC: "2.0", ID: req.ID, Error: &rpcError{Code: -32001, Message: "unauthorized"}})

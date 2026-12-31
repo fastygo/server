@@ -14,3 +14,17 @@ var (
 	ErrTenantUnconfigured  = errors.New("server: collection has no tenant configuration")
 	ErrBlobTooLarge        = errors.New("server: blob exceeds the maximum size")
 )
+
+var (
+	// ErrUnauthenticated means the request presented no credentials (HTTP 401).
+	ErrUnauthenticated error = authError("server: unauthenticated")
+	// ErrInvalidCredentials means the presented credentials are invalid (HTTP 401).
+	ErrInvalidCredentials error = authError("server: invalid credentials")
+)
+
+type authError string
+
+func (e authError) Error() string { return string(e) }
+
+// Unwrap keeps compatibility with checks for ErrUnauthorized.
+func (e authError) Unwrap() error { return ErrUnauthorized }
