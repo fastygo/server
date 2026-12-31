@@ -15,18 +15,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: server
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: fastygo/cms
           path: cms
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: fastygo/crm
           path: crm
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
       - run: bash server/scripts/integration.sh

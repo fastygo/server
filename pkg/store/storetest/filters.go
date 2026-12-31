@@ -3,6 +3,7 @@ package storetest
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/fastygo/server/pkg/domain"
@@ -10,6 +11,16 @@ import (
 )
 
 func ptr(s string) *string { return &s }
+
+// fullwidth converts English letters to non-ASCII Unicode to exercise case-insensitive matching.
+func fullwidth(s string) string {
+	return strings.Map(func(r rune) rune {
+		if ('A' <= r && r <= 'Z') || ('a' <= r && r <= 'z') {
+			return r + 0xFEE0
+		}
+		return r
+	}, s)
+}
 
 func runFilterSuite(t *testing.T, newStore Factory) {
 	t.Run("ListFilters", func(t *testing.T) {
@@ -21,7 +32,7 @@ func runFilterSuite(t *testing.T, newStore Factory) {
 		rows := []domain.Record{
 			{ID: "a", Data: map[string]any{"title": "Red Shirt", "status": "open", "tags": []any{"sale", "new"}, "price": 9.0, "day": "2026-01-01", "team_id": "a"}},
 			{ID: "b", Data: map[string]any{"title": "blue shirt", "status": "closed", "tags": []any{"old"}, "price": 10.0, "day": "2026-01-15", "team_id": "b"}},
-			{ID: "c", Data: map[string]any{"title": "\u041f\u0420\u0418\u0412\u0415\u0422 \u043c\u0438\u0440", "status": "open", "tags": []any{"sale"}, "price": 20.0, "day": "2026-02-01", "team_id": "a"}},
+			{ID: "c", Data: map[string]any{"title": fullwidth("HELLO WORLD"), "status": "open", "tags": []any{"sale"}, "price": 20.0, "day": "2026-02-01", "team_id": "a"}},
 			{ID: "d", Data: map[string]any{"title": "100% cotton_x", "status": "new", "tags": []any{}, "price": 15.0, "day": "2026-01-31", "team_id": "a"}},
 			{ID: "e", Data: map[string]any{"title": "plain", "status": "open", "price": 10.0, "day": "2026-03-01", "team_id": "a"}},
 		}
@@ -39,7 +50,7 @@ func runFilterSuite(t *testing.T, newStore Factory) {
 		if got := list(ctx, domain.ListQuery{Predicates: []domain.Filter{{Op: domain.OpContains, Field: "title", Value: "SHIRT"}}}); got != "[a b]" {
 			t.Fatalf("contains: %s", got)
 		}
-		if got := list(ctx, domain.ListQuery{Predicates: []domain.Filter{{Op: domain.OpContains, Field: "title", Value: "\u043f\u0440\u0438\u0432\u0435\u0442"}}}); got != "[c]" {
+		if got := list(ctx, domain.ListQuery{Predicates: []domain.Filter{{Op: domain.OpContains, Field: "title", Value: fullwidth("hello")}}}); got != "[c]" {
 			t.Fatalf("unicode contains: %s", got)
 		}
 		if got := list(ctx, domain.ListQuery{Predicates: []domain.Filter{{Op: domain.OpContains, Field: "title", Value: "%"}}}); got != "[d]" {
@@ -77,8 +88,8 @@ func runFilterSuite(t *testing.T, newStore Factory) {
 			t.Fatalf("tenant filter: %s", got)
 		}
 
-		if got := list(ctx, domain.ListQuery{Predicates: []domain.Filter{{Op: domain.OpContains, Field: "title", Value: "\u0451"}}}); got != "[]" {
-			t.Fatalf("yo is not folded to ye: %s", got)
+		if got := list(ctx, domain.ListQuery{Predicates: []domain.Filter{{Op: domain.OpContains, Field: "title", Value: "hello"}}}); got != "[]" {
+			t.Fatalf("fullwidth and ASCII letters are distinct: %s", got)
 		}
 		if _, err := ls.ListRecordsQuery(ctx, "flt", "items", domain.ListQuery{Predicates: []domain.Filter{{Op: domain.OpContains, Field: "title') OR 1=1 --", Value: "x"}}}); err == nil {
 			t.Fatal("unsafe field accepted")
