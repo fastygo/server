@@ -26,6 +26,7 @@ func RunContractSuite(t *testing.T, newStore Factory) {
 	runCursorSuite(t, newStore)
 	runTenantSuite(t, newStore)
 	runListQuerySuite(t, newStore)
+	runFilterSuite(t, newStore)
 	runBlobSuite(t, newStore)
 	runBlobLimitSuite(t, newStore)
 

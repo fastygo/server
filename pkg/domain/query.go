@@ -107,9 +107,11 @@ type Eq struct {
 // ListQuery selects records whose fields equal every filter, ordered by ID.
 // Unlike Query, a zero Limit returns every matching record.
 type ListQuery struct {
-	Filters []Eq   `json:"filters,omitempty"`
-	Cursor  string `json:"cursor,omitempty"`
-	Limit   int    `json:"limit,omitempty"`
+	Filters []Eq `json:"filters,omitempty"`
+	// Predicates holds contains, in, hasAny and range filters.
+	Predicates []Filter `json:"-"`
+	Cursor     string   `json:"cursor,omitempty"`
+	Limit      int      `json:"limit,omitempty"`
 }
 
 // Query converts lq into the equivalent page Query.

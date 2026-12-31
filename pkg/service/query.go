@@ -68,13 +68,16 @@ func (s *CoreService) ListRecordsQuery(ctx context.Context, p domain.Principal, 
 		return domain.Page{}, err
 	}
 	pii := canPII(ctx, p, datasetID)
-	for _, f := range lq.Filters {
-		fd, ok := col.FieldByName(f.Field)
+	if err := lq.ValidateFilters(); err != nil {
+		return domain.Page{}, err
+	}
+	for _, f := range lq.FilterFieldsAll() {
+		fd, ok := col.FieldByName(f)
 		if !ok {
-			return domain.Page{}, fmt.Errorf("%w: unknown filter field %q", domain.ErrValidation, f.Field)
+			return domain.Page{}, fmt.Errorf("%w: unknown filter field %q", domain.ErrValidation, f)
 		}
-		if fd.IsPII() && !pii {
-			return domain.Page{}, fmt.Errorf("%w: filter on %q requires %s", domain.ErrForbidden, f.Field, domain.CapPIIRead)
+		if (fd.IsPII() || col.PII) && !pii {
+			return domain.Page{}, fmt.Errorf("%w: filter on %q requires %s", domain.ErrForbidden, f, domain.CapPIIRead)
 		}
 	}
 	page, err := s.listQuery(ctx, datasetID, collection, lq)
@@ -92,6 +95,9 @@ func (s *CoreService) ListRecordsQuery(ctx context.Context, p domain.Principal, 
 func (s *CoreService) listQuery(ctx context.Context, datasetID, collection string, lq domain.ListQuery) (domain.Page, error) {
 	if ls, ok := s.records.(ports.RecordLister); ok {
 		return ls.ListRecordsQuery(ctx, datasetID, collection, lq)
+	}
+	if len(lq.Predicates) > 0 {
+		return domain.Page{}, fmt.Errorf("%w: store does not support list filters", domain.ErrValidation)
 	}
 	qs, ok := s.records.(ports.QueryStore)
 	if !ok {

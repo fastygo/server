@@ -123,7 +123,7 @@ func (h *Handler) dispatch(ctx context.Context, p domain.Principal, req rpcReque
 			tool("datasets.list", "List datasets", map[string]any{}),
 			tool("records.list", "List records in a dataset collection (PII-safe)", map[string]any{"datasetId": str, "collection": str,
 				"filters": map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"field": str, "value": str}, "required": []string{"field", "value"}}},
-				"limit": map[string]string{"type": "integer"}, "cursor": str}, "datasetId", "collection"),
+				"limit":   map[string]string{"type": "integer"}, "cursor": str}, "datasetId", "collection"),
 			tool("records.query", "Query a filtered page of records (PII-safe)", map[string]any{"datasetId": str, "collection": str,
 				"filter": obj, "limit": map[string]string{"type": "integer"}, "cursor": str}, "datasetId", "collection"),
 			tool("records.create", "Create a validated Entity v3 record", map[string]any{"datasetId": str, "collection": str, "id": str, "data": obj}, "datasetId", "collection", "data"),
@@ -170,21 +170,27 @@ func (h *Handler) callTool(ctx context.Context, p domain.Principal, name string,
 		var in struct {
 			DatasetID  string `json:"datasetId"`
 			Collection string `json:"collection"`
-			domain.ListQuery
 		}
+		var lq domain.ListQuery
 		if len(args) > 0 {
 			if err := json.Unmarshal(args, &in); err != nil {
 				return nil, &rpcError{Code: -32602, Message: "invalid arguments"}
 			}
+			var err error
+			lq, err = domain.DecodeListQuery(args)
+			if err != nil {
+				return nil, &rpcError{Code: -32602, Message: "invalid arguments"}
+			}
 		}
-		if len(in.Filters) == 0 && in.Cursor == "" && in.Limit == 0 {
+		inList := lq
+		if len(inList.Filters) == 0 && len(inList.Predicates) == 0 && inList.Cursor == "" && inList.Limit == 0 {
 			rows, err := h.svc.ListRecords(ctx, p, in.DatasetID, in.Collection)
 			if err != nil {
 				return nil, toolError(err)
 			}
 			return map[string]any{"records": rows}, nil
 		}
-		page, err := h.svc.ListRecordsQuery(ctx, p, in.DatasetID, in.Collection, in.ListQuery)
+		page, err := h.svc.ListRecordsQuery(ctx, p, in.DatasetID, in.Collection, inList)
 		if err != nil {
 			return nil, toolError(err)
 		}
