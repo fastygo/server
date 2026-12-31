@@ -39,4 +39,4 @@
 
 ## Planned / Not Yet Implemented
 - Direct dependency on `go.laravel.com` runtime (standalone binary currently serves pure `net/http`; host apps mount via `pkg/mount`).
-- Full conformance with the `smarty-cab/entity` reference: optional `$schema`, reference fingerprint, formats, defaults, and relation semantics.
+- Full conformance with the `fastygo/entity` reference: optional `$schema`, reference fingerprint, formats, defaults, and relation semantics.

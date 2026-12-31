@@ -12,7 +12,7 @@ import (
 	"github.com/fastygo/server/pkg/service"
 )
 
-// attributeDefaults follows the create cases in smarty-cab/entity e0feda9.
+// attributeDefaults follows the create cases in fastygo/entity e0feda9.
 func attributeDefaults(t *testing.T, open func(*testing.T) ports.Store) {
 	t.Helper()
 	ctx := context.Background()

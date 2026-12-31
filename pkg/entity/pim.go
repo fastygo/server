@@ -620,7 +620,7 @@ func timeOK(kind, s string) bool {
 	return err == nil && t.Format(layout) == s
 }
 
-// ReferenceFingerprintV3 computes the upstream smarty-cab/entity canonical fingerprint.
+// ReferenceFingerprintV3 computes the upstream fastygo/entity canonical fingerprint.
 // It does not replace the stored projection fingerprint.
 func ReferenceFingerprintV3(raw json.RawMessage) (string, error) {
 	var doc map[string]any

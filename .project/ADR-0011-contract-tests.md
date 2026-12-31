@@ -17,4 +17,4 @@ Wire formats and the Entity v3 fingerprint could change without notice.
 
 ## Consequences
 
-- The projection is not fully conformant with `smarty-cab/entity`: `$schema` is required here, and the fingerprint differs from the reference canonical form.
+- The projection is not fully conformant with `fastygo/entity`: `$schema` is required here, and the fingerprint differs from the reference canonical form.

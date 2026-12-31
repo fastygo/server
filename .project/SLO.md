@@ -41,6 +41,6 @@ Service Level Objectives, measurable Service Level Indicators (SLIs), and releas
 Every commit to `main` MUST pass `scripts/push-gate.sh`:
 1. `go test -race ./...` — 100% green, zero race conditions.
 2. `go vet ./...` — 0 warnings.
-3. Entity v3 conformance suite (`smarty-cab/entity` v3 vectors) — 100% pass.
+3. Entity v3 conformance suite (`fastygo/entity` v3 vectors) — 100% pass.
 4. Coverage target: >= 85% line coverage on `domain`, `entity`, `service`, and `ports` contract packages.
 5. English-only check: 0 non-English comments, identifiers, or docs in the repository.

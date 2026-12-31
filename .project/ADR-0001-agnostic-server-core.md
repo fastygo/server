@@ -10,7 +10,7 @@ Separate server implementations previously emerged across website builders, SSR 
 
 ## Decision
 
-`fastygo/server` is the **single headless, client-agnostic server core** written in Go on top of `fastygo/framework` (Laravel Go) and `smarty-cab/entity` (Entity v3). It contains **only business infrastructure, schema runtime, persistence ports, transport adapters (HTTP + MCP), and security primitives — zero UI**.
+`fastygo/server` is the **single headless, client-agnostic server core** written in Go on top of `fastygo/framework` (Laravel Go) and `fastygo/entity` (Entity v3). It contains **only business infrastructure, schema runtime, persistence ports, transport adapters (HTTP + MCP), and security primitives — zero UI**.
 
 ### 1. Deployment Topologies (One Module, Multiple Wiring Modes)
 
