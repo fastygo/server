@@ -2,7 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
-	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -34,6 +34,7 @@ type Handler struct {
 	mux        *http.ServeMux
 
 	exports chan struct{}
+	logger  *slog.Logger
 }
 
 // NewHandler creates the REST and MCP transport. Without options it uses StaticTokens(cfg).
@@ -57,9 +58,9 @@ func NewHandler(svc *service.CoreService, cfg Config, opts ...Option) *Handler {
 	}
 	h.exports = exportSlots(cfg.MaxSnapshotExports)
 	if h.customAuth {
-		h.mcp = mcp.NewHandler(svc, nil, mcp.WithAuthenticator(h.mcpAuth))
+		h.mcp = mcp.NewHandler(svc, nil, mcp.WithAuthenticator(h.mcpAuth), mcp.WithLogger(h.logger))
 	} else {
-		h.mcp = mcp.NewHandler(svc, PrincipalFunc(h.mcpAuth))
+		h.mcp = mcp.NewHandler(svc, PrincipalFunc(h.mcpAuth), mcp.WithLogger(h.logger))
 	}
 	h.registerRoutes()
 	return h
@@ -93,7 +94,7 @@ func (h *Handler) registerRoutes() {
 	h.protected("GET "+bp+"/openapi.yaml", func(w http.ResponseWriter, r *http.Request) {
 		doc, err := h.svc.BuildOpenAPI(r.Context(), h.resolvePrincipal(r), bp)
 		if err != nil {
-			writeErr(w, err)
+			h.writeErr(w, r, err)
 			return
 		}
 		w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
@@ -104,7 +105,7 @@ func (h *Handler) registerRoutes() {
 	h.protected("GET "+bp+"/datasets", func(w http.ResponseWriter, r *http.Request) {
 		ds, err := h.svc.ListDatasets(r.Context(), h.resolvePrincipal(r))
 		if err != nil {
-			writeErr(w, err)
+			h.writeErr(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"datasets": ds})
@@ -113,12 +114,12 @@ func (h *Handler) registerRoutes() {
 	h.protected("POST "+bp+"/datasets", func(w http.ResponseWriter, r *http.Request) {
 		var ds domain.Dataset
 		if err := json.NewDecoder(r.Body).Decode(&ds); err != nil {
-			writeErr(w, domain.ErrValidation)
+			h.writeErr(w, r, domain.ErrValidation)
 			return
 		}
 		out, err := h.svc.CreateDataset(r.Context(), h.resolvePrincipal(r), ds)
 		if err != nil {
-			writeErr(w, err)
+			h.writeErr(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, out)
@@ -127,12 +128,12 @@ func (h *Handler) registerRoutes() {
 	h.protected("PUT "+bp+"/datasets/{dataset}/schema", func(w http.ResponseWriter, r *http.Request) {
 		var raw json.RawMessage
 		if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
-			writeErr(w, domain.ErrValidation)
+			h.writeErr(w, r, domain.ErrValidation)
 			return
 		}
 		out, err := h.svc.SetDatasetSchema(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), raw)
 		if err != nil {
-			writeErr(w, err)
+			h.writeErr(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, out)
@@ -145,7 +146,7 @@ func (h *Handler) registerRoutes() {
 			if raw := params.Get("limit"); raw != "" {
 				n, err := strconv.Atoi(raw)
 				if err != nil {
-					writeErr(w, domain.ErrValidation)
+					h.writeErr(w, r, domain.ErrValidation)
 					return
 				}
 				q.Limit = n
@@ -167,7 +168,7 @@ func (h *Handler) registerRoutes() {
 			}
 			page, err := h.svc.ListRecordsQuery(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("collection"), lq)
 			if err != nil {
-				writeErr(w, err)
+				h.writeErr(w, r, err)
 				return
 			}
 			writeJSON(w, http.StatusOK, page)
@@ -175,7 +176,7 @@ func (h *Handler) registerRoutes() {
 		}
 		rows, err := h.svc.ListRecords(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("collection"))
 		if err != nil {
-			writeErr(w, err)
+			h.writeErr(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"records": rows})
@@ -187,12 +188,12 @@ func (h *Handler) registerRoutes() {
 			Data map[string]any `json:"data"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			writeErr(w, domain.ErrValidation)
+			h.writeErr(w, r, domain.ErrValidation)
 			return
 		}
 		out, err := h.svc.CreateRecord(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("collection"), body.ID, body.Data)
 		if err != nil {
-			writeErr(w, err)
+			h.writeErr(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, out)
@@ -201,7 +202,7 @@ func (h *Handler) registerRoutes() {
 	h.protected("GET "+bp+"/datasets/{dataset}/collections/{collection}/records/{id}", func(w http.ResponseWriter, r *http.Request) {
 		out, err := h.svc.GetRecord(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("collection"), r.PathValue("id"))
 		if err != nil {
-			writeErr(w, err)
+			h.writeErr(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, out)
@@ -213,12 +214,12 @@ func (h *Handler) registerRoutes() {
 			Data    map[string]any `json:"data"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			writeErr(w, domain.ErrValidation)
+			h.writeErr(w, r, domain.ErrValidation)
 			return
 		}
 		out, err := h.svc.PatchRecord(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("collection"), r.PathValue("id"), body.Data, body.Version)
 		if err != nil {
-			writeErr(w, err)
+			h.writeErr(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, out)
@@ -227,7 +228,7 @@ func (h *Handler) registerRoutes() {
 	h.protected("DELETE "+bp+"/datasets/{dataset}/collections/{collection}/records/{id}", func(w http.ResponseWriter, r *http.Request) {
 		tb, err := h.svc.DeleteRecord(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("collection"), r.PathValue("id"))
 		if err != nil {
-			writeErr(w, err)
+			h.writeErr(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, tb)
@@ -236,11 +237,11 @@ func (h *Handler) registerRoutes() {
 	h.protected("POST "+bp+"/datasets/{dataset}/indexes", func(w http.ResponseWriter, r *http.Request) {
 		var spec domain.IndexSpec
 		if err := json.NewDecoder(r.Body).Decode(&spec); err != nil {
-			writeErr(w, domain.ErrValidation)
+			h.writeErr(w, r, domain.ErrValidation)
 			return
 		}
 		if err := h.svc.EnsureIndex(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), spec); err != nil {
-			writeErr(w, err)
+			h.writeErr(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, spec)
@@ -249,7 +250,7 @@ func (h *Handler) registerRoutes() {
 	h.protected("GET "+bp+"/datasets/{dataset}/jobs/dead", func(w http.ResponseWriter, r *http.Request) {
 		jobs, err := h.svc.DeadJobs(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"))
 		if err != nil {
-			writeErr(w, err)
+			h.writeErr(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"jobs": jobs})
@@ -257,7 +258,7 @@ func (h *Handler) registerRoutes() {
 
 	h.protected("POST "+bp+"/datasets/{dataset}/jobs/dead/{id}/retry", func(w http.ResponseWriter, r *http.Request) {
 		if err := h.svc.RetryDeadJob(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("id")); err != nil {
-			writeErr(w, err)
+			h.writeErr(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "requeued"})
@@ -268,7 +269,7 @@ func (h *Handler) registerRoutes() {
 		_ = json.NewDecoder(r.Body).Decode(&input)
 		out, err := h.svc.ExecuteAction(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("action"), input)
 		if err != nil {
-			writeErr(w, err)
+			h.writeErr(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, out)
@@ -277,12 +278,12 @@ func (h *Handler) registerRoutes() {
 	h.protected("POST "+bp+"/datasets/{dataset}/mutations/{binding}", func(w http.ResponseWriter, r *http.Request) {
 		var env domain.IntakeEnvelope
 		if err := json.NewDecoder(r.Body).Decode(&env); err != nil {
-			writeErr(w, domain.ErrValidation)
+			h.writeErr(w, r, domain.ErrValidation)
 			return
 		}
 		rec, duplicate, err := h.svc.SubmitIntake(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("binding"), env)
 		if err != nil {
-			writeErr(w, err)
+			h.writeErr(w, r, err)
 			return
 		}
 		code := http.StatusCreated
@@ -297,7 +298,7 @@ func (h *Handler) registerRoutes() {
 		if raw := r.URL.Query().Get("since"); raw != "" {
 			v, err := strconv.ParseInt(raw, 10, 64)
 			if err != nil || v < 0 {
-				writeErr(w, domain.ErrValidation)
+				h.writeErr(w, r, domain.ErrValidation)
 				return
 			}
 			since = v
@@ -305,14 +306,14 @@ func (h *Handler) registerRoutes() {
 		if since == 0 {
 			release, ok := h.acquireExport(r.Context())
 			if !ok {
-				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "snapshot export cancelled while queued"})
+				h.writeErr(w, r, r.Context().Err())
 				return
 			}
 			defer release()
 		}
 		snap, err := h.svc.ExportSnapshot(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), since)
 		if err != nil {
-			writeErr(w, err)
+			h.writeErr(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, snap)
@@ -321,7 +322,7 @@ func (h *Handler) registerRoutes() {
 	h.protected("GET "+bp+"/datasets/{dataset}/conflicts", func(w http.ResponseWriter, r *http.Request) {
 		list, err := h.svc.SyncConflicts(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"))
 		if err != nil {
-			writeErr(w, err)
+			h.writeErr(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"conflicts": list})
@@ -329,7 +330,7 @@ func (h *Handler) registerRoutes() {
 
 	h.protected("DELETE "+bp+"/datasets/{dataset}/conflicts/{collection}/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if err := h.svc.ResolveSyncConflict(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("collection"), r.PathValue("id")); err != nil {
-			writeErr(w, err)
+			h.writeErr(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "resolved"})
@@ -338,15 +339,15 @@ func (h *Handler) registerRoutes() {
 	h.protected("POST "+bp+"/datasets/{dataset}/snapshot", func(w http.ResponseWriter, r *http.Request) {
 		var snap domain.Snapshot
 		if err := json.NewDecoder(r.Body).Decode(&snap); err != nil {
-			writeErr(w, domain.ErrValidation)
+			h.writeErr(w, r, domain.ErrValidation)
 			return
 		}
 		if snap.DatasetID != r.PathValue("dataset") {
-			writeErr(w, domain.ErrValidation)
+			h.writeErr(w, r, domain.ErrValidation)
 			return
 		}
 		if err := h.svc.ApplySnapshot(r.Context(), h.resolvePrincipal(r), snap); err != nil {
-			writeErr(w, err)
+			h.writeErr(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "applied"})
@@ -357,28 +358,4 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(v)
-}
-
-func writeErr(w http.ResponseWriter, err error) {
-	code := http.StatusInternalServerError
-	switch {
-	case errors.Is(err, domain.ErrUnauthorized):
-		code = http.StatusUnauthorized
-	case errors.Is(err, domain.ErrForbidden), errors.Is(err, domain.ErrTenantUnconfigured):
-		code = http.StatusForbidden
-	case errors.Is(err, domain.ErrNotFound):
-		code = http.StatusNotFound
-	case errors.Is(err, domain.ErrVersionConflict), errors.Is(err, domain.ErrFingerprintMismatch), errors.Is(err, domain.ErrDuplicate):
-		code = http.StatusConflict
-	case errors.Is(err, domain.ErrTransactionRequired):
-		code = http.StatusServiceUnavailable
-	case errors.Is(err, domain.ErrValidation):
-		code = http.StatusBadRequest
-	}
-	var ce *domain.SyncConflictError
-	if errors.As(err, &ce) {
-		writeJSON(w, code, map[string]any{"error": err.Error(), "conflicts": ce.Conflicts})
-		return
-	}
-	writeJSON(w, code, map[string]string{"error": err.Error()})
 }

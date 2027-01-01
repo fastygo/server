@@ -1,0 +1,63 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+
+	"github.com/fastygo/server/internal/requesterr"
+	"github.com/fastygo/server/pkg/domain"
+)
+
+// StatusClientClosedRequest is recorded when the client closes the request before a response.
+const StatusClientClosedRequest = requesterr.ClientClosed
+
+// ErrorCodeGatewayTimeout is the stable JSON error value returned for a deadline.
+const ErrorCodeGatewayTimeout = requesterr.GatewayTimeout
+
+// ClassifyError maps a request error to an HTTP status. A canceled request takes
+// precedence over the underlying error. Domain errors keep their existing mapping.
+// It returns 200 when err is nil. ctx may be nil.
+func ClassifyError(ctx context.Context, err error) int {
+	return requesterr.Classify(ctx, err)
+}
+
+// WriteError writes err using the default slog logger. Hosts that add their own
+// routes can use it to produce the same errors as the REST handler.
+// Canceled requests get status 499 without a response body.
+func WriteError(w http.ResponseWriter, r *http.Request, err error) {
+	writeRequestError(w, r, nil, err)
+}
+
+// WithLogger sets the logger for REST and the embedded MCP handler.
+// The default is slog.Default(); a nil logger restores the default.
+func WithLogger(logger *slog.Logger) Option {
+	return func(h *Handler) {
+		h.logger = logger
+	}
+}
+
+func (h *Handler) writeErr(w http.ResponseWriter, r *http.Request, err error) {
+	writeRequestError(w, r, h.logger, err)
+}
+
+func writeRequestError(w http.ResponseWriter, r *http.Request, logger *slog.Logger, err error) {
+	ctx := r.Context()
+	code := ClassifyError(ctx, err)
+	requesterr.Log(ctx, logger, "rest", code, err)
+	switch code {
+	case StatusClientClosedRequest:
+		w.WriteHeader(code)
+		return
+	case http.StatusGatewayTimeout:
+		writeJSON(w, code, map[string]string{"error": ErrorCodeGatewayTimeout})
+		return
+	}
+	var ce *domain.SyncConflictError
+	if errors.As(err, &ce) {
+		writeJSON(w, code, map[string]any{"error": err.Error(), "conflicts": ce.Conflicts})
+		return
+	}
+	writeJSON(w, code, map[string]string{"error": err.Error()})
+}

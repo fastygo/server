@@ -27,10 +27,11 @@ func TestSnapshotExportLimit(t *testing.T) {
 		t.Fatal("first slot")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	defer cancel()
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/datasets/a/snapshot", nil).WithContext(ctx))
-	if rec.Code != http.StatusServiceUnavailable {
+	watched := &watchedContext{Context: ctx, cancel: cancel}
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/datasets/a/snapshot", nil).WithContext(watched))
+	if rec.Code != StatusClientClosedRequest || rec.Body.Len() != 0 {
 		t.Fatalf("queued export: %d", rec.Code)
 	}
 	rec = httptest.NewRecorder()
@@ -44,4 +45,15 @@ func TestSnapshotExportLimit(t *testing.T) {
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("after release: %d", rec.Code)
 	}
+}
+
+// watchedContext cancels a queued export when the snapshot slot is awaited.
+type watchedContext struct {
+	context.Context
+	cancel context.CancelFunc
+}
+
+func (c *watchedContext) Done() <-chan struct{} {
+	c.cancel()
+	return c.Context.Done()
 }

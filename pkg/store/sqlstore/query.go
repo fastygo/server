@@ -14,7 +14,9 @@ var _ ports.QueryStore = (*Store)(nil)
 
 var jsonField = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,63}$`)
 
-func (s *Store) QueryRecords(ctx context.Context, datasetID, collection string, q domain.Query) (domain.Page, error) {
+func (s *Store) QueryRecords(ctx context.Context, datasetID, collection string, q domain.Query) (_ domain.Page, contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	q, err := q.Normalize()
 	if err != nil {
 		return domain.Page{}, err

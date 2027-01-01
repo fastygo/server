@@ -8,7 +8,9 @@ import (
 )
 
 // ListIndexes returns the indexes declared on a dataset.
-func (s *Store) ListIndexes(ctx context.Context, datasetID string) ([]domain.IndexSpec, error) {
+func (s *Store) ListIndexes(ctx context.Context, datasetID string) (_ []domain.IndexSpec, contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	rows, err := s.conn(ctx).QueryContext(ctx, s.q("SELECT spec_json FROM fastygo_index_defs WHERE dataset_id = ? ORDER BY collection, name"), datasetID)
 	if err != nil {
 		return nil, err
@@ -30,7 +32,9 @@ func (s *Store) ListIndexes(ctx context.Context, datasetID string) ([]domain.Ind
 }
 
 // DropIndex removes an index definition and its entries. Missing indexes are ignored.
-func (s *Store) DropIndex(ctx context.Context, datasetID, collection, name string) error {
+func (s *Store) DropIndex(ctx context.Context, datasetID, collection, name string) (contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	return s.datasetTx(ctx, func(ctx context.Context) error {
 		ex := s.conn(ctx)
 		for _, table := range []string{"fastygo_index_entries", "fastygo_index_defs"} {

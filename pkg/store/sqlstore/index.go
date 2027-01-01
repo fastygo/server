@@ -15,7 +15,9 @@ var _ ports.IndexStore = (*Store)(nil)
 
 const recordCols = "COALESCE(r.public_id, r.id), r.dataset_id, r.collection, r.version, r.revision, r.data_json, r.created_at, r.updated_at"
 
-func (s *Store) EnsureIndex(ctx context.Context, datasetID string, spec domain.IndexSpec) error {
+func (s *Store) EnsureIndex(ctx context.Context, datasetID string, spec domain.IndexSpec) (contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	if err := spec.Validate(); err != nil {
 		return err
 	}
@@ -55,7 +57,9 @@ func (s *Store) EnsureIndex(ctx context.Context, datasetID string, spec domain.I
 	}, datasetID)
 }
 
-func (s *Store) GetIndex(ctx context.Context, datasetID, collection, name string) (domain.IndexSpec, error) {
+func (s *Store) GetIndex(ctx context.Context, datasetID, collection, name string) (_ domain.IndexSpec, contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	var raw string
 	err := s.conn(ctx).QueryRowContext(ctx, s.q("SELECT spec_json FROM fastygo_index_defs WHERE dataset_id = ? AND collection = ? AND name = ?"),
 		datasetID, collection, name).Scan(&raw)
@@ -70,7 +74,9 @@ func (s *Store) GetIndex(ctx context.Context, datasetID, collection, name string
 	return spec, err
 }
 
-func (s *Store) LookupIndex(ctx context.Context, datasetID, collection, name, key string) ([]domain.Record, error) {
+func (s *Store) LookupIndex(ctx context.Context, datasetID, collection, name, key string) (_ []domain.Record, contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	where, args, err := s.andTenant(ctx, `r.dataset_id = ? AND r.collection = ? AND r.id IN (SELECT e.record_id FROM fastygo_index_entries e
 		WHERE e.dataset_id = ? AND e.collection = ? AND e.name = ? AND e.idx_key = ?)`,
 		[]any{datasetID, collection, datasetID, collection, name, key}, datasetID, collection)

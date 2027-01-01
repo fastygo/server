@@ -15,7 +15,9 @@ var _ ports.RecordLister = (*Store)(nil)
 
 // ListRecordsQuery lists records matching lq. Filters, predicates, tenant scope,
 // ordering, and pagination (cursor or offset/limit) are pushed down to SQL.
-func (s *Store) ListRecordsQuery(ctx context.Context, datasetID, collection string, lq domain.ListQuery) (domain.Page, error) {
+func (s *Store) ListRecordsQuery(ctx context.Context, datasetID, collection string, lq domain.ListQuery) (_ domain.Page, contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	if len(lq.Predicates) == 0 && len(lq.OrderBy) == 0 && lq.Offset == 0 {
 		return store.ListQuery(ctx, s.QueryRecords, datasetID, collection, lq)
 	}

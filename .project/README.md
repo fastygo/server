@@ -27,6 +27,7 @@ Architecture Decision Records (ADRs) and Service Level Objectives (SLOs) for `fa
 - [ADR-0021: Local Change Cursor for Imports](./ADR-0021-local-change-cursor.md)
 - [ADR-0022: Limit Concurrent Full Snapshot Exports](./ADR-0022-snapshot-export-limit.md)
 - [ADR-0029: SQL-Pushed Aggregation and Top-N Queries](./ADR-0029-sql-aggregation-and-top-n-queries.md)
+- [ADR-0031: Request Cancellation and Timeouts](./ADR-0031-request-cancellation-and-timeouts.md)
 - [SLO: Service Level Objectives & Verification Gates](./SLO.md)
 
 ## Non-Goals

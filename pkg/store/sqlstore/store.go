@@ -60,7 +60,9 @@ func (s *Store) Close() error { return s.db.Close() }
 // WithinTx executes fn inside a single SQL transaction, reusing an active transaction in ctx when nested.
 // Writers are serialized across processes before any state is read. Declare the touched datasets
 // with ports.WithDatasets to lock only those datasets.
-func (s *Store) WithinTx(ctx context.Context, fn func(txCtx context.Context) error) error {
+func (s *Store) WithinTx(ctx context.Context, fn func(txCtx context.Context) error) (contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	if inTx(ctx) {
 		return fn(ctx)
 	}
@@ -91,7 +93,9 @@ func (s *Store) conn(ctx context.Context) sqlExecer {
 }
 
 // Migrate runs the dialect DDL statements idempotently.
-func (s *Store) Migrate(ctx context.Context) error {
+func (s *Store) Migrate(ctx context.Context) (contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	for i, stmt := range s.dialect.DDL() {
 		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("sqlstore(%s) migrate step %d: %w", s.dialect.Name(), i+1, err)
@@ -208,7 +212,9 @@ func unmarshalBindings(raw string) map[string]domain.MutationBinding {
 
 // --- DatasetStore ---
 
-func (s *Store) ListDatasets(ctx context.Context) ([]domain.Dataset, error) {
+func (s *Store) ListDatasets(ctx context.Context) (_ []domain.Dataset, contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	rows, err := s.conn(ctx).QueryContext(ctx, s.q(
 		`SELECT id, name, entity_model, entity_fingerprint, bindings_json, revision, created_at, updated_at FROM fastygo_datasets ORDER BY id ASC`,
 	))
@@ -235,7 +241,9 @@ func (s *Store) ListDatasets(ctx context.Context) ([]domain.Dataset, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) GetDataset(ctx context.Context, id string) (domain.Dataset, error) {
+func (s *Store) GetDataset(ctx context.Context, id string) (_ domain.Dataset, contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	var ds domain.Dataset
 	var modelStr, bindingsStr, createdStr, updatedStr string
 	err := s.conn(ctx).QueryRowContext(ctx, s.q(
@@ -256,7 +264,9 @@ func (s *Store) GetDataset(ctx context.Context, id string) (domain.Dataset, erro
 	return ds, nil
 }
 
-func (s *Store) SaveDataset(ctx context.Context, ds domain.Dataset) error {
+func (s *Store) SaveDataset(ctx context.Context, ds domain.Dataset) (contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	return s.datasetTx(ctx, func(txCtx context.Context) error {
 		return s.saveDataset(txCtx, ds)
 	}, ds.ID)
@@ -292,7 +302,9 @@ func (s *Store) saveDataset(ctx context.Context, ds domain.Dataset) error {
 	return err
 }
 
-func (s *Store) DeleteDataset(ctx context.Context, id string) error {
+func (s *Store) DeleteDataset(ctx context.Context, id string) (contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	return s.datasetTx(ctx, func(txCtx context.Context) error {
 		ex := s.conn(txCtx)
 		for _, table := range []string{"fastygo_records", "fastygo_tombstones", "fastygo_idempotency", "fastygo_index_defs", "fastygo_index_entries", "fastygo_sync_conflicts", "fastygo_record_ancestry"} {
@@ -314,7 +326,9 @@ func (s *Store) DeleteDataset(ctx context.Context, id string) error {
 
 // --- RecordStore ---
 
-func (s *Store) ListRecords(ctx context.Context, datasetID, collection string) ([]domain.Record, error) {
+func (s *Store) ListRecords(ctx context.Context, datasetID, collection string) (_ []domain.Record, contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	if _, err := s.GetDataset(ctx, datasetID); err != nil {
 		return nil, err
 	}
@@ -341,7 +355,9 @@ func (s *Store) ListRecords(ctx context.Context, datasetID, collection string) (
 	return out, rows.Err()
 }
 
-func (s *Store) GetRecord(ctx context.Context, datasetID, collection, id string) (domain.Record, error) {
+func (s *Store) GetRecord(ctx context.Context, datasetID, collection, id string) (_ domain.Record, contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	sid, _, err := s.resolveID(ctx, datasetID, collection, id)
 	if err != nil {
 		return domain.Record{}, err
@@ -360,7 +376,9 @@ func (s *Store) GetRecord(ctx context.Context, datasetID, collection, id string)
 	return rec, err
 }
 
-func (s *Store) CreateRecord(ctx context.Context, rec domain.Record) (domain.Record, error) {
+func (s *Store) CreateRecord(ctx context.Context, rec domain.Record) (_ domain.Record, contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	if rec.Version == 0 {
 		rec.Version = 1
 	}
@@ -458,7 +476,9 @@ func (s *Store) CreateRecord(ctx context.Context, rec domain.Record) (domain.Rec
 	return created, err
 }
 
-func (s *Store) UpdateRecord(ctx context.Context, rec domain.Record, expectedVersion int64) (domain.Record, error) {
+func (s *Store) UpdateRecord(ctx context.Context, rec domain.Record, expectedVersion int64) (_ domain.Record, contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	if err := rec.Validate(); err != nil {
 		return domain.Record{}, err
 	}
@@ -526,7 +546,9 @@ func (s *Store) UpdateRecord(ctx context.Context, rec domain.Record, expectedVer
 	return updated, err
 }
 
-func (s *Store) DeleteRecord(ctx context.Context, datasetID, collection, id string) (domain.Tombstone, error) {
+func (s *Store) DeleteRecord(ctx context.Context, datasetID, collection, id string) (_ domain.Tombstone, contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	var tb domain.Tombstone
 	err := s.datasetTx(ctx, func(txCtx context.Context) error {
 		ex := s.conn(txCtx)
@@ -569,7 +591,9 @@ func (s *Store) DeleteRecord(ctx context.Context, datasetID, collection, id stri
 	return tb, err
 }
 
-func (s *Store) RecordIdempotency(ctx context.Context, datasetID, key, recordID string) (string, bool, error) {
+func (s *Store) RecordIdempotency(ctx context.Context, datasetID, key, recordID string) (_ string, _ bool, contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	ex := s.conn(ctx)
 	res, err := ex.ExecContext(ctx, s.q(s.dialect.InsertIdempotencyIgnoreSQL()), datasetID, key, recordID)
 	if err != nil {
@@ -591,7 +615,9 @@ func (s *Store) RecordIdempotency(ctx context.Context, datasetID, key, recordID 
 
 // --- SnapshotStore ---
 
-func (s *Store) ExportSnapshot(ctx context.Context, datasetID string, sinceRevision int64) (domain.Snapshot, error) {
+func (s *Store) ExportSnapshot(ctx context.Context, datasetID string, sinceRevision int64) (_ domain.Snapshot, contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	if inTx(ctx) {
 		return s.exportSnapshot(ctx, datasetID, sinceRevision)
 	}
@@ -682,7 +708,9 @@ func (s *Store) exportSnapshot(ctx context.Context, datasetID string, sinceRevis
 	return snap, nil
 }
 
-func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
+func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) (contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	if err := snap.Validate(); err != nil {
 		return err
 	}
@@ -926,7 +954,9 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 // --- MediaStore ---
 
 // PutBlob stores data. It is a thin wrapper over PutBlobStream.
-func (s *Store) PutBlob(ctx context.Context, data []byte) (string, error) {
+func (s *Store) PutBlob(ctx context.Context, data []byte) (_ string, contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	if max := s.maxBlobBytes(); max > 0 && int64(len(data)) > max {
 		return "", fmt.Errorf("%w: limit is %d bytes", domain.ErrBlobTooLarge, max)
 	}
@@ -935,13 +965,17 @@ func (s *Store) PutBlob(ctx context.Context, data []byte) (string, error) {
 }
 
 // GetBlob returns the whole blob. Use OpenBlob to stream large blobs.
-func (s *Store) GetBlob(ctx context.Context, digest string) ([]byte, error) {
+func (s *Store) GetBlob(ctx context.Context, digest string) (_ []byte, contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	return s.readBlob(ctx, digest)
 }
 
 // --- JobQueue (Transactional Outbox) ---
 
-func (s *Store) Enqueue(ctx context.Context, job domain.Job) error {
+func (s *Store) Enqueue(ctx context.Context, job domain.Job) (contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	if err := job.Validate(); err != nil {
 		return err
 	}
@@ -952,7 +986,9 @@ func (s *Store) Enqueue(ctx context.Context, job domain.Job) error {
 }
 
 // Dequeue removes the oldest pending job. Prefer Claim and Ack for reliable delivery.
-func (s *Store) Dequeue(ctx context.Context) (domain.Job, bool, error) {
+func (s *Store) Dequeue(ctx context.Context) (_ domain.Job, _ bool, contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	var job domain.Job
 	var found bool
 	err := s.queueTx(ctx, func(txCtx context.Context) error {
@@ -1020,7 +1056,9 @@ func bumpDatasetRevisionExec(ctx context.Context, ex sqlExecer, d Dialect, datas
 	return rev, nil
 }
 
-func (s *Store) ListBlobs(ctx context.Context) ([]string, error) {
+func (s *Store) ListBlobs(ctx context.Context) (_ []string, contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	rows, err := s.conn(ctx).QueryContext(ctx, s.q(`SELECT digest FROM fastygo_media_blobs ORDER BY digest ASC`))
 	if err != nil {
 		return nil, err
@@ -1037,7 +1075,9 @@ func (s *Store) ListBlobs(ctx context.Context) ([]string, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) ExportIdempotency(ctx context.Context, datasetID string) (map[string]string, error) {
+func (s *Store) ExportIdempotency(ctx context.Context, datasetID string) (_ map[string]string, contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	rows, err := s.conn(ctx).QueryContext(ctx, s.q(
 		`SELECT idem_key, record_id FROM fastygo_idempotency WHERE dataset_id = ? ORDER BY idem_key ASC`,
 	), datasetID)
@@ -1056,7 +1096,9 @@ func (s *Store) ExportIdempotency(ctx context.Context, datasetID string) (map[st
 	return out, rows.Err()
 }
 
-func (s *Store) ImportIdempotency(ctx context.Context, datasetID string, keys map[string]string) error {
+func (s *Store) ImportIdempotency(ctx context.Context, datasetID string, keys map[string]string) (contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	if len(keys) == 0 {
 		return nil
 	}
@@ -1071,6 +1113,8 @@ func (s *Store) ImportIdempotency(ctx context.Context, datasetID string, keys ma
 	}, datasetID)
 }
 
-func (s *Store) ListJobs(ctx context.Context) ([]domain.Job, error) {
+func (s *Store) ListJobs(ctx context.Context) (_ []domain.Job, contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	return s.listJobs(ctx, jobSelect+" ORDER BY j.seq ASC")
 }

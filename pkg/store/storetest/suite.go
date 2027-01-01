@@ -30,6 +30,7 @@ func RunContractSuite(t *testing.T, newStore Factory) {
 	runAggregateSuite(t, newStore)
 	runTimeBucketSuite(t, newStore)
 	runSystemFieldSeparationSuite(t, newStore)
+	runContextErrorSuite(t, newStore)
 	runBlobSuite(t, newStore)
 	runBlobLimitSuite(t, newStore)
 

@@ -10,7 +10,9 @@ import (
 	"github.com/fastygo/server/pkg/domain"
 )
 
-func (s *Store) RecordSyncConflicts(ctx context.Context, conflicts []domain.SyncConflict) error {
+func (s *Store) RecordSyncConflicts(ctx context.Context, conflicts []domain.SyncConflict) (contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	if len(conflicts) == 0 {
 		return nil
 	}
@@ -36,7 +38,9 @@ func (s *Store) RecordSyncConflicts(ctx context.Context, conflicts []domain.Sync
 	}, ids...)
 }
 
-func (s *Store) ListSyncConflicts(ctx context.Context, datasetID string) ([]domain.SyncConflict, error) {
+func (s *Store) ListSyncConflicts(ctx context.Context, datasetID string) (_ []domain.SyncConflict, contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	rows, err := s.conn(ctx).QueryContext(ctx, s.q(`SELECT conflict_json FROM fastygo_sync_conflicts WHERE dataset_id = ? ORDER BY collection ASC, id ASC`), datasetID)
 	if err != nil {
 		return nil, err
@@ -59,7 +63,9 @@ func (s *Store) ListSyncConflicts(ctx context.Context, datasetID string) ([]doma
 	return out, rows.Err()
 }
 
-func (s *Store) ResolveSyncConflict(ctx context.Context, datasetID, collection, id string) error {
+func (s *Store) ResolveSyncConflict(ctx context.Context, datasetID, collection, id string) (contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	return s.datasetTx(ctx, func(ctx context.Context) error {
 		ex := s.conn(ctx)
 		var raw string

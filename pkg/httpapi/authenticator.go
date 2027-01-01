@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"reflect"
 
+	"github.com/fastygo/server/internal/requesterr"
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/mcp"
 )
@@ -75,6 +76,15 @@ func checkAuth(a Authenticator, r *http.Request) (domain.Principal, error) {
 		if errors.Is(err, domain.ErrForbidden) {
 			return nil, domain.ErrForbidden
 		}
+		if errors.Is(err, domain.ErrUnauthorized) {
+			return nil, domain.ErrUnauthorized
+		}
+		switch requesterr.Classify(nil, err) {
+		case requesterr.ClientClosed:
+			return nil, context.Canceled
+		case http.StatusGatewayTimeout:
+			return nil, context.DeadlineExceeded
+		}
 		return nil, domain.ErrUnauthorized
 	}
 	if nilValue(p) {
@@ -99,10 +109,14 @@ func PrincipalFunc(a Authenticator) func(r *http.Request) domain.Principal {
 
 func (h *Handler) protected(pattern string, fn http.HandlerFunc) {
 	h.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		if err := r.Context().Err(); err != nil {
+			h.writeErr(w, r, err)
+			return
+		}
 		if h.customAuth {
 			p, err := checkAuth(h.auth, r)
 			if err != nil {
-				writeErr(w, err)
+				h.writeErr(w, r, err)
 				return
 			}
 			r = r.WithContext(context.WithValue(r.Context(), authenticatedKey{}, authenticatedPrincipal{handler: h, principal: p}))

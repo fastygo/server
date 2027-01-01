@@ -44,7 +44,9 @@ func (s *Store) loadCollection(ctx context.Context, datasetID, collection string
 
 // Aggregate executes a SQL-pushed aggregation query over a collection.
 // Tenant scopes carried by ctx apply before filtering, grouping, and metrics.
-func (s *Store) Aggregate(ctx context.Context, datasetID, collection string, spec domain.AggregateSpec) (domain.AggregateResult, error) {
+func (s *Store) Aggregate(ctx context.Context, datasetID, collection string, spec domain.AggregateSpec) (_ domain.AggregateResult, contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	if err := spec.Validate(); err != nil {
 		return domain.AggregateResult{}, err
 	}

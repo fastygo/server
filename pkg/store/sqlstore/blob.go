@@ -27,18 +27,24 @@ func (s *Store) maxBlobBytes() int64 {
 // PutBlobStream stores the content of r and returns its sha256 digest and size.
 // The content is spooled to a temporary file and stored in chunks, so memory use
 // does not grow with the blob size.
-func (s *Store) PutBlobStream(ctx context.Context, r io.Reader) (string, int64, error) {
+func (s *Store) PutBlobStream(ctx context.Context, r io.Reader) (_ string, _ int64, contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	return s.putChunked(ctx, r)
 }
 
 // OpenBlob opens a blob for reading. Chunked blobs and blobs written before
 // chunked storage are both streamed.
-func (s *Store) OpenBlob(ctx context.Context, digest string) (io.ReadCloser, error) {
+func (s *Store) OpenBlob(ctx context.Context, digest string) (_ io.ReadCloser, contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	return s.openBlob(ctx, digest)
 }
 
 // DeleteBlob removes a blob. Deleting a missing blob is not an error.
-func (s *Store) DeleteBlob(ctx context.Context, digest string) error {
+func (s *Store) DeleteBlob(ctx context.Context, digest string) (contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	var err error
 	err = s.blobTx(ctx, func(ctx context.Context) error {
 		if _, err := s.conn(ctx).ExecContext(ctx, s.q(`DELETE FROM fastygo_media_chunks WHERE digest = ?`), digest); err != nil {

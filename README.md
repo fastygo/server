@@ -64,6 +64,14 @@ svc.SetTenantStrict(true)
 
 A tenant principal accessing any other collection gets `domain.ErrTenantUnconfigured`, with the dataset and collection names. REST returns 403, and MCP returns a JSON-RPC error with `data.reason = "tenant_unconfigured"`. Principals without a tenant are unaffected. A non-empty default tenant field, including the initial `tenant_id`, still configures every collection without an override.
 
+## Request cancellation and timeouts
+
+Errors wrapping `context.Canceled`, and errors on a request whose context was canceled by the client, return `httpapi.StatusClientClosedRequest` (499) without logging an error. REST writes no body for 499; neither does MCP when the client disconnected. If only an internal MCP operation was canceled and the client is still connected, MCP returns 499 with JSON-RPC error `mcp.CodeRequestCanceled` (-32008) and `data.reason = "request_canceled"`.
+
+`context.DeadlineExceeded`, or a failed request whose context deadline expired, returns HTTP 504. REST responds with `{"error":"gateway_timeout"}` (`httpapi.ErrorCodeGatewayTimeout`). MCP returns JSON-RPC error `mcp.CodeDeadlineExceeded` (-32054) with `data.reason = "gateway_timeout"`. Requests that are already canceled or expired are rejected before they run.
+
+Hosts can use `httpapi.ClassifyError(ctx, err)` to obtain the status and `httpapi.WriteError` on their own routes. Errors are logged with `slog.Default()`: cancellations at debug level, deadlines at info level, and unknown internal errors at error level. Use `httpapi.WithLogger` (REST and its embedded MCP handler) or `mcp.WithLogger` to set another logger. See [ADR-0031](./.project/ADR-0031-request-cancellation-and-timeouts.md).
+
 ## Architecture & SLOs
 
 See [`.project/README.md`](./.project/README.md) for ADRs and SLOs.

@@ -93,7 +93,9 @@ func (s *Store) deleteJob(ctx context.Context, seq int64) error {
 	return err
 }
 
-func (s *Store) Claim(ctx context.Context, opts ports.ClaimOptions) (domain.Job, bool, error) {
+func (s *Store) Claim(ctx context.Context, opts ports.ClaimOptions) (_ domain.Job, _ bool, contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	var out domain.Job
 	found := false
 	err := s.queueTx(ctx, func(ctx context.Context) error {
@@ -154,7 +156,9 @@ func (s *Store) leased(ctx context.Context, job domain.Job) (int64, int, error) 
 	return seq, attempts, err
 }
 
-func (s *Store) Ack(ctx context.Context, job domain.Job) error {
+func (s *Store) Ack(ctx context.Context, job domain.Job) (contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	return s.queueTx(ctx, func(ctx context.Context) error {
 		seq, _, err := s.leased(ctx, job)
 		if err != nil {
@@ -164,7 +168,9 @@ func (s *Store) Ack(ctx context.Context, job domain.Job) error {
 	})
 }
 
-func (s *Store) Retry(ctx context.Context, job domain.Job, opts ports.RetryOptions) (bool, error) {
+func (s *Store) Retry(ctx context.Context, job domain.Job, opts ports.RetryOptions) (_ bool, contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	dead := false
 	err := s.queueTx(ctx, func(ctx context.Context) error {
 		seq, attempts, err := s.leased(ctx, job)
@@ -182,7 +188,9 @@ func (s *Store) Retry(ctx context.Context, job domain.Job, opts ports.RetryOptio
 	return dead, err
 }
 
-func (s *Store) DeadLetters(ctx context.Context) ([]domain.Job, error) {
+func (s *Store) DeadLetters(ctx context.Context) (_ []domain.Job, contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	return s.listJobs(ctx, jobSelect+" WHERE s.dead = 1 ORDER BY j.seq ASC")
 }
 
@@ -203,7 +211,9 @@ func (s *Store) listJobs(ctx context.Context, query string) ([]domain.Job, error
 	return out, rows.Err()
 }
 
-func (s *Store) Requeue(ctx context.Context, datasetID, id string) error {
+func (s *Store) Requeue(ctx context.Context, datasetID, id string) (contextResultErr error) {
+	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
+
 	return s.queueTx(ctx, func(ctx context.Context) error {
 		ex := s.conn(ctx)
 		var seq int64

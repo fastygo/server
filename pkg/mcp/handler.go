@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"sort"
 
+	"github.com/fastygo/server/internal/requesterr"
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/service"
 )
@@ -25,15 +27,22 @@ type rpcResponse struct {
 	Error   *rpcError `json:"error,omitempty"`
 }
 
+// JSON-RPC error codes for interrupted MCP requests.
+const (
+	CodeRequestCanceled  = -32008
+	CodeDeadlineExceeded = -32054
+)
+
 type rpcError struct {
 	Code    int               `json:"code"`
 	Message string            `json:"message"`
 	Data    map[string]string `json:"data,omitempty"`
+	cause   error
 }
 
 // toolError maps a service error to a JSON-RPC error.
 func toolError(err error) *rpcError {
-	e := &rpcError{Code: -32000, Message: err.Error()}
+	e := &rpcError{Code: -32000, Message: err.Error(), cause: err}
 	if errors.Is(err, domain.ErrTenantUnconfigured) {
 		e.Data = map[string]string{"reason": "tenant_unconfigured"}
 	}
@@ -51,6 +60,7 @@ type Handler struct {
 	providers []ToolProvider
 	provided  map[string]providedTool
 	err       error
+	logger    *slog.Logger
 }
 
 // Options are applied in order. Construction errors are reported by Handler.Err;
@@ -72,6 +82,14 @@ func NewHandler(svc *service.CoreService, principalFn func(r *http.Request) doma
 	return h
 }
 
+// WithLogger sets the logger for MCP errors. A nil logger uses slog.Default().
+func WithLogger(logger *slog.Logger) Option {
+	return func(h *Handler) error {
+		h.logger = logger
+		return nil
+	}
+}
+
 // NewHandlerWithTools is NewHandler returning the construction error instead of storing it.
 func NewHandlerWithTools(svc *service.CoreService, principalFn func(r *http.Request) domain.Principal, opts ...Option) (*Handler, error) {
 	h := NewHandler(svc, principalFn, opts...)
@@ -79,11 +97,16 @@ func NewHandlerWithTools(svc *service.CoreService, principalFn func(r *http.Requ
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if errors.Is(r.Context().Err(), context.Canceled) {
+		h.writeContextError(w, r, nil, r.Context().Err())
+		return
+	}
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	if h.err != nil {
+		requesterr.Log(r.Context(), h.logger, "mcp", http.StatusInternalServerError, h.err)
 		w.WriteHeader(http.StatusInternalServerError)
 		writeRPC(w, rpcResponse{JSONRPC: "2.0", Error: &rpcError{Code: -32603, Message: h.err.Error()}})
 		return
@@ -100,12 +123,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			err = domain.ErrUnauthorized
 		}
 		if err != nil {
-			writeMCPAuthError(w, nil, err)
+			h.writeAuthError(w, r, nil, err)
 			return
 		}
 	}
 	var req rpcRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if ctxErr := r.Context().Err(); ctxErr != nil {
+			h.writeContextError(w, r, nil, ctxErr)
+			return
+		}
 		writeRPC(w, rpcResponse{JSONRPC: "2.0", Error: &rpcError{Code: -32700, Message: "parse error"}})
 		return
 	}
@@ -114,16 +141,38 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r = r.WithContext(context.WithValue(r.Context(), authErrorKey{}, holder))
 		p = h.principal(r)
 		if holder.err != nil {
-			writeMCPAuthError(w, req.ID, holder.err)
+			h.writeAuthError(w, r, req.ID, holder.err)
 			return
 		}
 	}
 	if p == nil {
+		if errors.Is(r.Context().Err(), context.Canceled) {
+			h.writeContextError(w, r, req.ID, r.Context().Err())
+			return
+		}
 		w.WriteHeader(http.StatusUnauthorized)
 		writeRPC(w, rpcResponse{JSONRPC: "2.0", ID: req.ID, Error: &rpcError{Code: -32001, Message: "unauthorized"}})
 		return
 	}
+	if err := r.Context().Err(); err != nil {
+		h.writeContextError(w, r, req.ID, err)
+		return
+	}
 	res, rpcErr := h.dispatch(r.Context(), p, req)
+	if rpcErr != nil {
+		if errors.Is(r.Context().Err(), context.Canceled) {
+			h.writeContextError(w, r, req.ID, r.Context().Err())
+			return
+		}
+		if rpcErr.cause != nil {
+			code := requesterr.Classify(r.Context(), rpcErr.cause)
+			if requesterr.Context(code) {
+				h.writeContextError(w, r, req.ID, rpcErr.cause)
+				return
+			}
+			requesterr.Log(r.Context(), h.logger, "mcp", code, rpcErr.cause)
+		}
+	}
 	writeRPC(w, rpcResponse{JSONRPC: "2.0", ID: req.ID, Result: res, Error: rpcErr})
 }
 
@@ -293,4 +342,43 @@ func (h *Handler) callTool(ctx context.Context, p domain.Principal, name string,
 func writeRPC(w http.ResponseWriter, resp rpcResponse) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func (h *Handler) writeContextError(w http.ResponseWriter, r *http.Request, id any, err error) {
+	code := requesterr.Classify(r.Context(), err)
+	requesterr.Log(r.Context(), h.logger, "mcp", code, err)
+	if code == requesterr.ClientClosed {
+		if !errors.Is(r.Context().Err(), context.Canceled) {
+			w.Header().Set("Content-Type", "application/json")
+		}
+		w.WriteHeader(code)
+		// An inner operation may cancel while the client is still connected.
+		if !errors.Is(r.Context().Err(), context.Canceled) {
+			writeRPC(w, rpcResponse{JSONRPC: "2.0", ID: id, Error: &rpcError{
+				Code:    CodeRequestCanceled,
+				Message: "request canceled",
+				Data:    map[string]string{"reason": "request_canceled"},
+			}})
+		}
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	writeRPC(w, rpcResponse{JSONRPC: "2.0", ID: id, Error: &rpcError{
+		Code:    CodeDeadlineExceeded,
+		Message: "request deadline exceeded",
+		Data:    map[string]string{"reason": requesterr.GatewayTimeout},
+	}})
+}
+
+func (h *Handler) writeAuthError(w http.ResponseWriter, r *http.Request, id any, err error) {
+	if errors.Is(r.Context().Err(), context.Canceled) {
+		h.writeContextError(w, r, id, r.Context().Err())
+		return
+	}
+	if requesterr.Context(requesterr.Classify(nil, err)) {
+		h.writeContextError(w, r, id, err)
+		return
+	}
+	writeMCPAuthError(w, id, err)
 }
