@@ -31,7 +31,7 @@ type AggregateMetric struct {
 
 // AggregateSort orders grouped aggregate rows by a group field or metric alias.
 type AggregateSort struct {
-	// Field must match either an entry in GroupBy or an Alias in Metrics.
+	// Field must match either a group key (a GroupBy field or a Groups alias/field) or an Alias in Metrics.
 	Field string `json:"field"`
 	Desc  bool   `json:"desc,omitempty"`
 }
@@ -40,14 +40,18 @@ type AggregateSort struct {
 type AggregateSpec struct {
 	// Where is an optional arbitrary boolean filter predicate pushed to SQL WHERE.
 	Where *Filter `json:"where,omitempty"`
-	// GroupBy lists 0..n entity fields to group by.
+	// GroupBy lists 0..n entity fields (or system timestamp columns createdAt/updatedAt) to group by.
 	GroupBy []string `json:"groupBy,omitempty"`
+	// Groups lists additional grouping keys evaluated after GroupBy. A group may carry a time
+	// Bucket (day, week, month; UTC) on a system timestamp column and an Alias used as the
+	// key in AggregateRow.Group and in OrderBy.
+	Groups []AggregateGroup `json:"groups,omitempty"`
 	// Metrics lists 1..n aggregate metrics to compute.
 	Metrics []AggregateMetric `json:"metrics"`
 	// OrderBy optionally orders grouped rows by group fields or metric aliases.
 	// NULL values sort last; remaining GroupBy fields act as deterministic ASC tie-breakers.
 	OrderBy []AggregateSort `json:"orderBy,omitempty"`
-	// Limit caps the number of returned groups when GroupBy is non-empty.
+	// Limit caps the number of returned groups when the query is grouped.
 	// Zero uses DefaultAggregateGroupLimit; must not exceed MaxAggregateGroupLimit.
 	Limit int `json:"limit,omitempty"`
 }
@@ -85,7 +89,7 @@ func (s AggregateSpec) Validate() error {
 			return err
 		}
 	}
-	groupSet := make(map[string]bool, len(s.GroupBy))
+	groupSet := make(map[string]bool, len(s.GroupBy)+len(s.Groups))
 	for _, g := range s.GroupBy {
 		if strings.TrimSpace(g) == "" || !validFilterFieldRe.MatchString(g) {
 			return fmt.Errorf("%w: invalid groupBy field %q", ErrValidation, g)
@@ -94,6 +98,28 @@ func (s AggregateSpec) Validate() error {
 			return fmt.Errorf("%w: duplicate groupBy field %q", ErrValidation, g)
 		}
 		groupSet[g] = true
+	}
+	for _, g := range s.Groups {
+		if strings.TrimSpace(g.Field) == "" || !validFilterFieldRe.MatchString(g.Field) {
+			return fmt.Errorf("%w: invalid group field %q", ErrValidation, g.Field)
+		}
+		if g.Alias != "" && !validFilterFieldRe.MatchString(g.Alias) {
+			return fmt.Errorf("%w: invalid group alias %q", ErrValidation, g.Alias)
+		}
+		switch g.Bucket {
+		case "":
+		case BucketDay, BucketWeek, BucketMonth:
+			if !IsSystemTimeField(g.Field) {
+				return fmt.Errorf("%w: bucket %q requires a system timestamp column (createdAt or updatedAt), got %q", ErrValidation, g.Bucket, g.Field)
+			}
+		default:
+			return fmt.Errorf("%w: unknown bucket %q", ErrValidation, g.Bucket)
+		}
+		key := g.Key()
+		if groupSet[key] {
+			return fmt.Errorf("%w: duplicate group key %q", ErrValidation, key)
+		}
+		groupSet[key] = true
 	}
 	metricAliases := make(map[string]bool, len(s.Metrics))
 	for _, m := range s.Metrics {
@@ -117,7 +143,7 @@ func (s AggregateSpec) Validate() error {
 			return fmt.Errorf("%w: unknown aggregate metric op %q", ErrValidation, m.Op)
 		}
 	}
-	if len(s.OrderBy) > 0 && len(s.GroupBy) == 0 {
+	if len(s.OrderBy) > 0 && len(s.GroupBy) == 0 && len(s.Groups) == 0 {
 		return fmt.Errorf("%w: orderBy requires groupBy", ErrValidation)
 	}
 	for _, ob := range s.OrderBy {
@@ -148,6 +174,9 @@ func (s AggregateSpec) ReferencedFields() []string {
 	}
 	for _, g := range s.GroupBy {
 		add(g)
+	}
+	for _, g := range s.Groups {
+		add(g.Field)
 	}
 	for _, m := range s.Metrics {
 		add(m.Field)

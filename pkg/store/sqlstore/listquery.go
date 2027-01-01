@@ -150,6 +150,9 @@ func (s *Store) sortExprSQL(sf domain.SortField, col *entity.Collection) []strin
 	if sf.Desc {
 		dir = "DESC"
 	}
+	if domain.IsSystemTimeField(sf.Field) {
+		return []string{s.systemTimeKeySQL(sf.Field) + " " + dir}
+	}
 	fieldType := ""
 	if col != nil {
 		if fd, ok := col.ResolveField(sf.Field); ok {

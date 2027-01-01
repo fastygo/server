@@ -28,6 +28,7 @@ func RunContractSuite(t *testing.T, newStore Factory) {
 	runListQuerySuite(t, newStore)
 	runFilterSuite(t, newStore)
 	runAggregateSuite(t, newStore)
+	runTimeBucketSuite(t, newStore)
 	runBlobSuite(t, newStore)
 	runBlobLimitSuite(t, newStore)
 

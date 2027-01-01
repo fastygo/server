@@ -77,7 +77,8 @@ func (s *Store) Aggregate(ctx context.Context, datasetID, collection string, spe
 		args = append(args, cargs...)
 	}
 
-	groupCount := len(spec.GroupBy)
+	groups := spec.EffectiveGroups()
+	groupCount := len(groups)
 	metricCount := len(spec.Metrics)
 
 	innerSelects := make([]string, 0, groupCount+metricCount)
@@ -85,15 +86,24 @@ func (s *Store) Aggregate(ctx context.Context, datasetID, collection string, spe
 	groupCols := make([]string, groupCount)
 	groupKinds := make([]aggValKind, groupCount)
 	groupColByName := make(map[string]int, groupCount)
+	sortCols := make([]string, groupCount)
 
-	for i, g := range spec.GroupBy {
+	for i, grp := range groups {
+		g := grp.Field
 		ident := s.quoteIdent(fmt.Sprintf("g_%d", i))
-		expr, kind := s.groupExprSQL(g, col)
+		var expr string
+		var kind aggValKind
+		if domain.IsSystemTimeField(g) {
+			expr, kind = s.systemTimeBucketSQL(g, grp.Bucket), aggKindText
+		} else {
+			expr, kind = s.groupExprSQL(g, col)
+		}
 		innerSelects = append(innerSelects, expr+" AS "+ident)
 		outerSelects = append(outerSelects, ident)
 		groupCols[i] = ident
+		sortCols[i] = ident
 		groupKinds[i] = kind
-		groupColByName[g] = i
+		groupColByName[grp.Key()] = i
 	}
 
 	metricCols := make([]string, metricCount)
@@ -110,14 +120,31 @@ func (s *Store) Aggregate(ctx context.Context, datasetID, collection string, spe
 		metricColByAlias[m.Alias] = i
 	}
 
+	for i, grp := range groups {
+		if domain.IsSystemTimeField(grp.Field) && grp.Bucket == "" {
+			// Raw RFC3339Nano text does not sort chronologically across fractional seconds.
+			sident := s.quoteIdent(fmt.Sprintf("gs_%d", i))
+			innerSelects = append(innerSelects, s.systemTimeKeySQL(grp.Field)+" AS "+sident)
+			sortCols[i] = sident
+		}
+	}
+
 	var sqlText string
 	if groupCount == 0 {
 		sqlText = "SELECT " + strings.Join(innerSelects, ", ") +
 			" FROM fastygo_records r WHERE " + strings.Join(where, " AND ")
 	} else {
-		groupPositions := make([]string, groupCount)
-		for i := range groupPositions {
-			groupPositions[i] = fmt.Sprintf("%d", i+1)
+		groupPositions := make([]string, 0, groupCount*2)
+		for i := range groups {
+			groupPositions = append(groupPositions, fmt.Sprintf("%d", i+1))
+		}
+		// Hidden chronological sort keys follow the metric columns.
+		next := groupCount + metricCount
+		for _, grp := range groups {
+			if domain.IsSystemTimeField(grp.Field) && grp.Bucket == "" {
+				next++
+				groupPositions = append(groupPositions, fmt.Sprintf("%d", next))
+			}
 		}
 		innerSQL := "SELECT " + strings.Join(innerSelects, ", ") +
 			" FROM fastygo_records r WHERE " + strings.Join(where, " AND ") +
@@ -133,7 +160,7 @@ func (s *Store) Aggregate(ctx context.Context, datasetID, collection string, spe
 			var colIdent string
 			var kind aggValKind
 			if idx, ok := groupColByName[ob.Field]; ok {
-				colIdent = groupCols[idx]
+				colIdent = sortCols[idx]
 				kind = groupKinds[idx]
 				orderedGroups[idx] = true
 			} else {
@@ -147,7 +174,7 @@ func (s *Store) Aggregate(ctx context.Context, datasetID, collection string, spe
 			if orderedGroups[i] {
 				continue
 			}
-			orderParts = append(orderParts, s.aggOrderPart(groupCols[i], groupKinds[i], "ASC")...)
+			orderParts = append(orderParts, s.aggOrderPart(sortCols[i], groupKinds[i], "ASC")...)
 		}
 
 		sqlText = "SELECT " + strings.Join(outerSelects, ", ") +
@@ -180,8 +207,8 @@ func (s *Store) Aggregate(ctx context.Context, datasetID, collection string, spe
 		}
 		if groupCount > 0 {
 			row.Group = make(map[string]any, groupCount)
-			for i, g := range spec.GroupBy {
-				row.Group[g] = readAggScanner(groupKinds[i], dest[i])
+			for i, g := range groups {
+				row.Group[g.Key()] = readAggScanner(groupKinds[i], dest[i])
 			}
 		}
 		for i, m := range spec.Metrics {

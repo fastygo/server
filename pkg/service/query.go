@@ -72,6 +72,9 @@ func (s *CoreService) ListRecordsQuery(ctx context.Context, p domain.Principal, 
 		return domain.Page{}, err
 	}
 	for _, f := range lq.FilterFieldsAll() {
+		if domain.IsSystemTimeField(f) {
+			continue
+		}
 		fd, ok := col.ResolveField(f)
 		if !ok {
 			return domain.Page{}, fmt.Errorf("%w: unknown filter field %q", domain.ErrValidation, f)
@@ -81,6 +84,9 @@ func (s *CoreService) ListRecordsQuery(ctx context.Context, p domain.Principal, 
 		}
 	}
 	for _, f := range lq.SortFields() {
+		if domain.IsSystemTimeField(f) {
+			continue
+		}
 		fd, ok := col.ResolveField(f)
 		if !ok {
 			return domain.Page{}, fmt.Errorf("%w: unknown orderBy field %q", domain.ErrValidation, f)

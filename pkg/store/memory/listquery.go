@@ -78,7 +78,7 @@ func (s *Store) ListRecordsQuery(ctx context.Context, datasetID, collection stri
 		}
 		okMatch := true
 		for _, pred := range lq.Predicates {
-			if !matchFilterTyped(pred, r.Data, col) {
+			if !matchFilterTyped(pred, r, col) {
 				okMatch = false
 				break
 			}
@@ -91,7 +91,17 @@ func (s *Store) ListRecordsQuery(ctx context.Context, datasetID, collection stri
 	if useTopN {
 		sort.Slice(matched, func(i, j int) bool {
 			for _, sf := range lq.OrderBy {
-				c := compareFieldValues(matched[i].Data[sf.Field], matched[j].Data[sf.Field], fieldTypeOf(col, sf.Field), sf.Desc)
+				var c int
+				if domain.IsSystemTimeField(sf.Field) {
+					ka := domain.TimeSortKey(domain.SystemTime(matched[i], sf.Field))
+					kb := domain.TimeSortKey(domain.SystemTime(matched[j], sf.Field))
+					c = compareNonNull(ka, kb)
+					if sf.Desc {
+						c = -c
+					}
+				} else {
+					c = compareFieldValues(matched[i].Data[sf.Field], matched[j].Data[sf.Field], fieldTypeOf(col, sf.Field), sf.Desc)
+				}
 				if c != 0 {
 					return c < 0
 				}

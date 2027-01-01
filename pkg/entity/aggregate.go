@@ -69,6 +69,9 @@ func (c Collection) validateFilterNode(f domain.Filter) error {
 		}
 		return c.validateFilterNode(*f.Child)
 	}
+	if domain.IsSystemTimeField(f.Field) {
+		return domain.ValidateSystemTimeFilter(f)
+	}
 	fd, ok := c.ResolveField(f.Field)
 	if !ok {
 		return fmt.Errorf("%w: unknown field %q in collection %q", domain.ErrValidation, f.Field, c.Name)
@@ -108,6 +111,9 @@ func (c Collection) validateFilterNode(f domain.Filter) error {
 // ValidateSortFields checks that every OrderBy field exists and is sortable.
 func (c Collection) ValidateSortFields(orderBy []domain.SortField) error {
 	for _, sf := range orderBy {
+		if domain.IsSystemTimeField(sf.Field) {
+			continue
+		}
 		fd, ok := c.ResolveField(sf.Field)
 		if !ok {
 			return fmt.Errorf("%w: unknown orderBy field %q in collection %q", domain.ErrValidation, sf.Field, c.Name)
@@ -129,7 +135,11 @@ func (c Collection) ValidateAggregateSpec(spec domain.AggregateSpec) error {
 			return err
 		}
 	}
-	for _, g := range spec.GroupBy {
+	for _, grp := range spec.EffectiveGroups() {
+		g := grp.Field
+		if domain.IsSystemTimeField(g) {
+			continue
+		}
 		fd, ok := c.ResolveField(g)
 		if !ok {
 			return fmt.Errorf("%w: unknown groupBy field %q in collection %q", domain.ErrValidation, g, c.Name)

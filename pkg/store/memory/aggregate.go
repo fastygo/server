@@ -46,13 +46,14 @@ func (s *Store) Aggregate(ctx context.Context, datasetID, collection string, spe
 		if !domain.InTenant(ctx, datasetID, collection, r.Data) {
 			continue
 		}
-		if spec.Where != nil && !matchFilterTyped(*spec.Where, r.Data, col) {
+		if spec.Where != nil && !matchFilterTyped(*spec.Where, r, col) {
 			continue
 		}
 		matched = append(matched, r)
 	}
 
-	if len(spec.GroupBy) == 0 {
+	groups := spec.EffectiveGroups()
+	if len(groups) == 0 {
 		metrics := computeMetrics(matched, spec.Metrics, col)
 		return domain.AggregateResult{
 			Rows: []domain.AggregateRow{{Metrics: metrics}},
@@ -66,10 +67,16 @@ func (s *Store) Aggregate(ctx context.Context, datasetID, collection string, spe
 	buckets := make(map[string]*groupBucket)
 	orderKeys := make([]string, 0)
 	for _, r := range matched {
-		keys := make([]any, len(spec.GroupBy))
+		keys := make([]any, len(groups))
 		sig := ""
-		for i, g := range spec.GroupBy {
-			kv := extractGroupVal(r.Data[g], fieldTypeOf(col, g))
+		for i, grp := range groups {
+			g := grp.Field
+			var kv any
+			if domain.IsSystemTimeField(g) {
+				kv = domain.BucketStart(domain.SystemTime(r, g), grp.Bucket)
+			} else {
+				kv = extractGroupVal(r.Data[g], fieldTypeOf(col, g))
+			}
 			keys[i] = kv
 			if i > 0 {
 				sig += "\x00"
@@ -85,12 +92,23 @@ func (s *Store) Aggregate(ctx context.Context, datasetID, collection string, spe
 		b.records = append(b.records, r)
 	}
 
+	// Sort keys: unbucketed system timestamps sort chronologically, not by raw RFC3339Nano text.
+	sortKey := func(row domain.AggregateRow, grp domain.AggregateGroup) any {
+		v := row.Group[grp.Key()]
+		if sv, ok := v.(string); ok && grp.Bucket == "" && domain.IsSystemTimeField(grp.Field) {
+			if t, err := domain.ParseFilterTime(sv); err == nil {
+				return domain.TimeSortKey(t)
+			}
+		}
+		return v
+	}
+
 	outRows := make([]domain.AggregateRow, 0, len(orderKeys))
 	for _, sig := range orderKeys {
 		b := buckets[sig]
-		gm := make(map[string]any, len(spec.GroupBy))
-		for i, g := range spec.GroupBy {
-			gm[g] = b.keys[i]
+		gm := make(map[string]any, len(groups))
+		for i, g := range groups {
+			gm[g.Key()] = b.keys[i]
 		}
 		outRows = append(outRows, domain.AggregateRow{
 			Group:   gm,
@@ -98,17 +116,22 @@ func (s *Store) Aggregate(ctx context.Context, datasetID, collection string, spe
 		})
 	}
 
-	groupSet := make(map[string]bool, len(spec.GroupBy))
-	for _, g := range spec.GroupBy {
-		groupSet[g] = true
+	groupSet := make(map[string]bool, len(groups))
+	for _, g := range groups {
+		groupSet[g.Key()] = true
 	}
 	sort.Slice(outRows, func(i, j int) bool {
-		ordered := make(map[string]bool, len(spec.GroupBy))
+		ordered := make(map[string]bool, len(groups))
 		for _, ob := range spec.OrderBy {
 			var va, vb any
 			if groupSet[ob.Field] {
 				va = outRows[i].Group[ob.Field]
 				vb = outRows[j].Group[ob.Field]
+				for _, grp := range groups {
+					if grp.Key() == ob.Field {
+						va, vb = sortKey(outRows[i], grp), sortKey(outRows[j], grp)
+					}
+				}
 				ordered[ob.Field] = true
 			} else {
 				va = outRows[i].Metrics[ob.Field]
@@ -118,11 +141,12 @@ func (s *Store) Aggregate(ctx context.Context, datasetID, collection string, spe
 				return c < 0
 			}
 		}
-		for _, g := range spec.GroupBy {
+		for _, grp := range groups {
+			g := grp.Key()
 			if ordered[g] {
 				continue
 			}
-			if c := compareAggValues(outRows[i].Group[g], outRows[j].Group[g], false); c != 0 {
+			if c := compareAggValues(sortKey(outRows[i], grp), sortKey(outRows[j], grp), false); c != 0 {
 				return c < 0
 			}
 		}
@@ -136,7 +160,8 @@ func (s *Store) Aggregate(ctx context.Context, datasetID, collection string, spe
 	return domain.AggregateResult{Rows: outRows}, nil
 }
 
-func matchFilterTyped(f domain.Filter, data map[string]any, col *entity.Collection) bool {
+func matchFilterTyped(f domain.Filter, rec domain.Record, col *entity.Collection) bool {
+	data := rec.Data
 	op := f.Op
 	if op == "" {
 		op = domain.OpEq
@@ -144,14 +169,14 @@ func matchFilterTyped(f domain.Filter, data map[string]any, col *entity.Collecti
 	switch op {
 	case domain.OpAnd:
 		for _, c := range f.Children {
-			if !matchFilterTyped(c, data, col) {
+			if !matchFilterTyped(c, rec, col) {
 				return false
 			}
 		}
 		return len(f.Children) > 0
 	case domain.OpOr:
 		for _, c := range f.Children {
-			if matchFilterTyped(c, data, col) {
+			if matchFilterTyped(c, rec, col) {
 				return true
 			}
 		}
@@ -160,7 +185,12 @@ func matchFilterTyped(f domain.Filter, data map[string]any, col *entity.Collecti
 		if f.Child == nil {
 			return false
 		}
-		return !matchFilterTyped(*f.Child, data, col)
+		return !matchFilterTyped(*f.Child, rec, col)
+	}
+	if domain.IsSystemTimeField(f.Field) {
+		return domain.MatchSystemTimeFilter(f, domain.SystemTime(rec, f.Field))
+	}
+	switch op {
 	case domain.OpLt, domain.OpLte, domain.OpGt, domain.OpGte:
 		ft := fieldTypeOf(col, f.Field)
 		if ft == "decimal" {

@@ -54,6 +54,9 @@ func (s *Store) predicateSQL(f domain.Filter, col *entity.Collection) (string, [
 		}
 		return "(NOT COALESCE((" + cond + "), 0))", cargs, nil
 	}
+	if domain.IsSystemTimeField(f.Field) {
+		return s.systemTimePredicateSQL(f)
+	}
 	if !jsonField.MatchString(f.Field) {
 		return "", nil, fmt.Errorf("%w: invalid filter field %q", domain.ErrValidation, f.Field)
 	}

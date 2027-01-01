@@ -129,3 +129,18 @@ Unique indexes, including `uniqueWith` and explicitly declared unique indexes, t
 - Tenant scope and strict mode apply before filtering, grouping, and sorting.
 - Entity v3 field existence and type rules are validated (`domain.ErrValidation`), and referencing any PII field requires `pii.read` (`domain.ErrForbidden`).
 - Semantics are identical across Memory, SQLite, PostgreSQL, and MariaDB. See [ADR-0029](./.project/ADR-0029-sql-aggregation-and-top-n-queries.md).
+
+### Time buckets on system timestamps
+
+`AggregateSpec.Groups []domain.AggregateGroup` adds grouping keys after `GroupBy`. `AggregateGroup{Field, Bucket, Alias}` may reference the system columns `createdAt` and `updatedAt` with `Bucket` `day`, `week` (ISO week, Monday start), or `month`, all in UTC. Bucket values are canonical RFC3339 UTC bucket starts such as `2026-12-28T00:00:00Z` on every driver. `createdAt` and `updatedAt` are also accepted in `Where`/`Predicates` (`eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `in`, `range`, `isNull`; RFC3339 bounds), in aggregate `OrderBy`, and in Top-N `ListQuery.OrderBy`, and always mean the system columns. Example trend spec:
+
+```go
+spec := domain.AggregateSpec{
+    Where:   &policy,
+    Groups:  []domain.AggregateGroup{{Field: domain.SystemFieldCreatedAt, Bucket: domain.BucketDay, Alias: "day"}},
+    Metrics: []domain.AggregateMetric{{Alias: "cnt", Op: domain.AggCount}},
+    OrderBy: []domain.AggregateSort{{Field: "day"}},
+}
+```
+
+See [ADR-0030](./.project/ADR-0030-time-bucket-grouping-system-timestamps.md).
