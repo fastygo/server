@@ -52,7 +52,9 @@ func (s *Store) ListSyncConflicts(ctx context.Context, datasetID string) ([]doma
 		if err := json.Unmarshal([]byte(raw), &c); err != nil {
 			return nil, err
 		}
-		out = append(out, c)
+		if conflictVisible(ctx, c) {
+			out = append(out, c)
+		}
 	}
 	return out, rows.Err()
 }
@@ -71,6 +73,9 @@ func (s *Store) ResolveSyncConflict(ctx context.Context, datasetID, collection, 
 		var c domain.SyncConflict
 		if err := json.Unmarshal([]byte(raw), &c); err != nil {
 			return err
+		}
+		if !conflictVisible(ctx, c) {
+			return fmt.Errorf("%w: sync conflict %s/%s", domain.ErrNotFound, collection, id)
 		}
 		if _, err := ex.ExecContext(ctx, s.q(`DELETE FROM fastygo_sync_conflicts WHERE dataset_id = ? AND collection = ? AND id = ?`), datasetID, collection, id); err != nil {
 			return err

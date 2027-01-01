@@ -72,7 +72,7 @@ func (s *CoreService) SyncConflicts(ctx context.Context, p domain.Principal, dat
 	if err != nil {
 		return nil, err
 	}
-	return cs.ListSyncConflicts(ctx, datasetID)
+	return cs.ListSyncConflicts(s.tenantScope(ctx, p), datasetID)
 }
 
 // SetSyncMode selects how ApplySnapshot combines records that already exist locally.
@@ -94,5 +94,5 @@ func (s *CoreService) ResolveSyncConflict(ctx context.Context, p domain.Principa
 	if err != nil {
 		return err
 	}
-	return cs.ResolveSyncConflict(ctx, datasetID, collection, id)
+	return cs.ResolveSyncConflict(s.tenantScope(ctx, p), datasetID, collection, id)
 }

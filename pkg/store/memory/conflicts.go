@@ -39,7 +39,9 @@ func (s *Store) ListSyncConflicts(ctx context.Context, datasetID string) ([]doma
 	defer s.mu.RUnlock()
 	out := make([]domain.SyncConflict, 0, len(s.conflicts[datasetID]))
 	for _, c := range s.conflicts[datasetID] {
-		out = append(out, cloneConflict(c))
+		if conflictVisible(ctx, c) {
+			out = append(out, cloneConflict(c))
+		}
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Collection != out[j].Collection {
@@ -57,7 +59,7 @@ func (s *Store) ResolveSyncConflict(ctx context.Context, datasetID, collection, 
 	defer s.mu.Unlock()
 	key := collection + "/" + id
 	c, ok := s.conflicts[datasetID][key]
-	if !ok {
+	if !ok || !conflictVisible(ctx, c) {
 		return fmt.Errorf("%w: sync conflict %s/%s", domain.ErrNotFound, collection, id)
 	}
 	delete(s.conflicts[datasetID], key)

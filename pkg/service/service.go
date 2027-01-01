@@ -647,10 +647,11 @@ func (s *CoreService) ExportSnapshot(ctx context.Context, p domain.Principal, da
 	if err := s.checkSnapshotPII(ctx, p, datasetID); err != nil {
 		return domain.Snapshot{}, err
 	}
-	return s.snapshots.ExportSnapshot(ctx, datasetID, sinceRevision)
+	return s.snapshots.ExportSnapshot(s.tenantScope(ctx, p), datasetID, sinceRevision)
 }
 
 func (s *CoreService) ApplySnapshot(ctx context.Context, p domain.Principal, snap domain.Snapshot) error {
+	ctx = s.tenantScope(ctx, p)
 	if err := requireOn(p, snap.DatasetID, domain.CapSnapshotWrite); err != nil {
 		return err
 	}

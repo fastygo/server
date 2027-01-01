@@ -25,6 +25,7 @@ type Store struct {
 	indexDefs   indexSet
 	maxBlob     atomic.Int64
 	conflicts   map[string]map[string]domain.SyncConflict // dataset -> collection/id
+	tombData    map[string]map[[2]string]map[string]any   // dataset -> collection/id -> deleted body
 }
 
 func NewStore() *Store {
@@ -36,6 +37,7 @@ func NewStore() *Store {
 		blobs:       make(map[string][]byte),
 		indexDefs:   make(indexSet),
 		conflicts:   make(map[string]map[string]domain.SyncConflict),
+		tombData:    make(map[string]map[[2]string]map[string]any),
 	}
 }
 
@@ -110,6 +112,7 @@ func (s *Store) DeleteDataset(ctx context.Context, id string) error {
 	delete(s.idempotency, id)
 	delete(s.indexDefs, id)
 	delete(s.conflicts, id)
+	delete(s.tombData, id)
 	return nil
 }
 
@@ -145,12 +148,14 @@ func (s *Store) GetRecord(ctx context.Context, datasetID, collection, id string)
 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	colMap := s.records[datasetID][collection]
-	r, ok := colMap[id]
-	if !ok || !domain.InTenant(ctx, datasetID, collection, r.Data) {
+	key, ok, err := s.findKey(ctx, datasetID, collection, id)
+	if err != nil {
+		return domain.Record{}, err
+	}
+	if !ok {
 		return domain.Record{}, domain.ErrNotFound
 	}
-	return cloneRecord(r), nil
+	return cloneRecord(s.records[datasetID][collection][key]), nil
 }
 
 func (s *Store) CreateRecord(ctx context.Context, rec domain.Record) (domain.Record, error) {
@@ -173,11 +178,10 @@ func (s *Store) CreateRecord(ctx context.Context, rec domain.Record) (domain.Rec
 	if rec.Data, err = domain.StampTenant(ctx, rec.DatasetID, rec.Collection, rec.Data); err != nil {
 		return domain.Record{}, err
 	}
-	if existing, exists := s.records[rec.DatasetID][rec.Collection][rec.ID]; exists {
-		if !domain.InTenant(ctx, rec.DatasetID, rec.Collection, existing.Data) {
-			return domain.Record{}, domain.ErrNotFound
+	for _, existing := range s.records[rec.DatasetID][rec.Collection] {
+		if existing.ID == rec.ID && sameTenant(ctx, rec.DatasetID, rec.Collection, existing.Data, rec.Data) {
+			return domain.Record{}, domain.ErrDuplicate
 		}
-		return domain.Record{}, domain.ErrDuplicate
 	}
 	if err := s.checkRecordUnique(rec); err != nil {
 		return domain.Record{}, err
@@ -190,7 +194,7 @@ func (s *Store) CreateRecord(ctx context.Context, rec domain.Record) (domain.Rec
 	rec.Version = 1
 	rec.Ancestry = nil
 	for _, tb := range s.tombstones[rec.DatasetID] {
-		if tb.Collection == rec.Collection && tb.ID == rec.ID {
+		if tb.Collection == rec.Collection && tb.ID == rec.ID && s.tombSameTenant(ctx, rec.DatasetID, tb, rec.Data) {
 			rec.Version = tb.NextVersion()
 			rec.Ancestry = domain.RecreatedAncestry(tb, rec.Version)
 		}
@@ -201,10 +205,10 @@ func (s *Store) CreateRecord(ctx context.Context, rec domain.Record) (domain.Rec
 	if err := rec.Validate(); err != nil {
 		return domain.Record{}, err
 	}
-	s.records[rec.DatasetID][rec.Collection][rec.ID] = storeRecord(rec)
+	s.records[rec.DatasetID][rec.Collection][s.newKey(rec.DatasetID, rec.Collection, rec.ID)] = storeRecord(rec)
 	kept := make([]domain.Tombstone, 0, len(s.tombstones[rec.DatasetID]))
 	for _, tb := range s.tombstones[rec.DatasetID] {
-		if tb.Collection == rec.Collection && tb.ID == rec.ID {
+		if tb.Collection == rec.Collection && tb.ID == rec.ID && s.tombSameTenant(ctx, rec.DatasetID, tb, rec.Data) {
 			continue
 		}
 		kept = append(kept, tb)
@@ -231,10 +235,14 @@ func (s *Store) UpdateRecord(ctx context.Context, rec domain.Record, expectedVer
 		return domain.Record{}, domain.ErrNotFound
 	}
 	colMap := s.records[rec.DatasetID][rec.Collection]
-	existing, ok := colMap[rec.ID]
-	if !ok || !domain.InTenant(ctx, rec.DatasetID, rec.Collection, existing.Data) {
+	key, ok, ferr := s.findKey(ctx, rec.DatasetID, rec.Collection, rec.ID)
+	if ferr != nil {
+		return domain.Record{}, ferr
+	}
+	if !ok {
 		return domain.Record{}, domain.ErrNotFound
 	}
+	existing := colMap[key]
 	if scope, scoped := domain.TenantScopeFrom(ctx); scoped {
 		field := scope.FieldFor(rec.DatasetID, rec.Collection)
 		if field != "" && fmt.Sprint(rec.Data[field]) != fmt.Sprint(existing.Data[field]) {
@@ -257,7 +265,7 @@ func (s *Store) UpdateRecord(ctx context.Context, rec domain.Record, expectedVer
 	rec.CreatedAt = existing.CreatedAt
 	rec.UpdatedAt = now
 	rec.Ancestry = domain.NextAncestry(existing, rec)
-	colMap[rec.ID] = storeRecord(rec)
+	colMap[key] = storeRecord(rec)
 	return cloneRecord(rec), nil
 }
 
@@ -275,11 +283,15 @@ func (s *Store) DeleteRecord(ctx context.Context, datasetID, collection, id stri
 		return domain.Tombstone{}, domain.ErrNotFound
 	}
 	colMap := s.records[datasetID][collection]
-	existing, exists := colMap[id]
-	if !exists || !domain.InTenant(ctx, datasetID, collection, existing.Data) {
+	key, exists, ferr := s.findKey(ctx, datasetID, collection, id)
+	if ferr != nil {
+		return domain.Tombstone{}, ferr
+	}
+	if !exists {
 		return domain.Tombstone{}, domain.ErrNotFound
 	}
-	delete(colMap, id)
+	existing := colMap[key]
+	delete(colMap, key)
 	now := time.Now().UTC()
 	ds.Revision++
 	ds.UpdatedAt = now
@@ -295,6 +307,7 @@ func (s *Store) DeleteRecord(ctx context.Context, datasetID, collection, id stri
 	stored := tb
 	stored.Ancestry = domain.DeletedAncestry(existing)
 	s.tombstones[datasetID] = append(s.tombstones[datasetID], stored)
+	s.putTombData(datasetID, collection, id, existing.Data)
 	return tb, nil
 }
 
@@ -340,7 +353,7 @@ func (s *Store) ExportSnapshot(ctx context.Context, datasetID string, sinceRevis
 			tbs = append(tbs, tb)
 		}
 	}
-	return domain.Snapshot{
+	snap := domain.Snapshot{
 		SchemaVersion:     domain.SnapshotSchemaVersion,
 		DatasetID:         ds.ID,
 		EntityFingerprint: ds.EntityFingerprint,
@@ -348,7 +361,11 @@ func (s *Store) ExportSnapshot(ctx context.Context, datasetID string, sinceRevis
 		Revision:          ds.Revision,
 		Collections:       cols,
 		Tombstones:        tbs,
-	}, nil
+	}
+	if err := s.filterSnapshotForTenant(ctx, &snap); err != nil {
+		return domain.Snapshot{}, err
+	}
+	return snap, nil
 }
 
 func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
@@ -366,6 +383,9 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 	}
 	if ds.EntityFingerprint != "" && ds.EntityFingerprint != snap.EntityFingerprint {
 		return fmt.Errorf("%w: dataset=%q snapshot=%q", domain.ErrFingerprintMismatch, ds.EntityFingerprint, snap.EntityFingerprint)
+	}
+	if err := s.guardTenantSnapshot(ctx, &snap); err != nil {
+		return err
 	}
 	// Stage changes atomically before mutating live maps.
 	nextCols := make(map[string]map[string]domain.Record, len(s.records[snap.DatasetID]))
@@ -387,7 +407,8 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 		}
 		for _, r := range rows {
 			r.Ancestry = r.Ancestry.Normalize()
-			if existing, exists := nextCols[colName][r.ID]; exists {
+			key, exists := s.keyForData(ctx, snap.DatasetID, r, nextCols)
+			if existing := nextCols[colName][key]; exists {
 				merged, decision, err := domain.MergeRecord(existing, r, mode)
 				if err != nil {
 					return err
@@ -403,7 +424,7 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 			deletedLater := false
 			kept := nextTbs[:0:0]
 			for _, tb := range nextTbs {
-				if tb.Collection == colName && tb.ID == r.ID {
+				if tb.Collection == colName && tb.ID == r.ID && s.tombSameTenant(ctx, snap.DatasetID, tb, r.Data) {
 					if tb.Supersedes(r) {
 						deletedLater = true
 					} else {
@@ -417,13 +438,41 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 				return fmt.Errorf("%w: snapshot record %s/%s was deleted later", domain.ErrVersionConflict, colName, r.ID)
 			}
 			r.Revision = cursor.Next(r.Revision)
-			nextCols[colName][r.ID] = storeRecord(r)
+			if !exists {
+				key = s.newKeyIn(snap.DatasetID, colName, r.ID, nextCols)
+			}
+			nextCols[colName][key] = storeRecord(r)
 		}
+	}
+	nextTombData := map[[2]string]map[string]any{}
+	for k, v := range s.tombData[snap.DatasetID] {
+		nextTombData[k] = v
 	}
 	for _, tb := range snap.Tombstones {
 		tb.Ancestry = tb.Ancestry.Normalize()
+		key := [2]string{tb.Collection, tb.ID}
+		var body map[string]any
+		if tenantScoped(ctx) {
+			body, _ = domain.StampTenant(ctx, snap.DatasetID, tb.Collection, nil)
+		}
+		recKey := ""
 		if colMap, ok := nextCols[tb.Collection]; ok {
-			if existing, exists := colMap[tb.ID]; exists {
+			if tenantScoped(ctx) || body != nil {
+				probe := domain.Record{ID: tb.ID, Collection: tb.Collection, Data: body}
+				recKey, _ = s.keyForData(ctx, snap.DatasetID, probe, nextCols)
+			} else {
+				for k, r := range colMap {
+					if r.ID == tb.ID {
+						if recKey != "" {
+							return fmt.Errorf("%w: record id %q exists in several tenants", domain.ErrValidation, tb.ID)
+						}
+						recKey = k
+					}
+				}
+			}
+			if existing, exists := colMap[recKey]; exists && recKey != "" {
+				body = existing.Data
+				nextTombData[key] = cloneData(existing.Data)
 				decision := domain.DecideDelete(existing, tb, mode)
 				if decision == domain.MergeConflict {
 					conflicts = append(conflicts, domain.NewDeleteConflict(storeRecord(existing), tb))
@@ -432,7 +481,9 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 					continue
 				}
 			}
-			delete(colMap, tb.ID)
+			if recKey != "" {
+				delete(colMap, recKey)
+			}
 		}
 		kept := make([]domain.Tombstone, 0, len(nextTbs)+1)
 		newer := false
@@ -450,6 +501,11 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 			tb.Ancestry = tb.Ancestry.Clone()
 			tb.Revision = cursor.Next(tb.Revision)
 			kept = append(kept, tb)
+			if _, had := nextTombData[key]; !had {
+				if body, err := domain.StampTenant(ctx, snap.DatasetID, tb.Collection, nil); err == nil && body != nil && tenantScoped(ctx) {
+					nextTombData[key] = body
+				}
+			}
 		}
 		nextTbs = kept
 	}
@@ -468,6 +524,7 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap domain.Snapshot) error {
 	s.datasets[snap.DatasetID] = ds
 	s.records[snap.DatasetID] = nextCols
 	s.tombstones[snap.DatasetID] = nextTbs
+	s.tombData[snap.DatasetID] = nextTombData
 	return nil
 }
 

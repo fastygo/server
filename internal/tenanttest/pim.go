@@ -111,10 +111,16 @@ func RunPIMKeys(t *testing.T, open func(*testing.T) ports.Store) {
 	emptyUniqueWith(t, open)
 	attributeDefaults(t, open)
 
-	pb := domain.WithTenant(domain.NewTokenPrincipal("b", domain.CapRecordsWrite), "b")
+	pb := domain.WithTenant(domain.NewTokenPrincipal("b", domain.CapRecordsWrite, domain.CapRecordsRead), "b")
 	_, err = svc.CreateRecord(ctx, pb, "ten", "deals", "same", map[string]any{"title": "b"})
-	if !errors.Is(err, domain.ErrNotFound) {
+	if err != nil {
 		t.Fatalf("foreign tenant duplicate id: %v", err)
+	}
+	if rec, err := svc.GetRecord(ctx, pb, "ten", "deals", "same"); err != nil || rec.Data["title"] != "b" {
+		t.Fatalf("tenant b reads its own record: %+v %v", rec.Data, err)
+	}
+	if rec, err := svc.GetRecord(ctx, admin, "ten", "deals", "same"); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("unscoped read of an id shared by tenants: %+v %v", rec.Data, err)
 	}
 	pa := domain.WithTenant(domain.NewTokenPrincipal("a", domain.CapRecordsWrite), "a")
 	_, err = svc.CreateRecord(ctx, pa, "ten", "deals", "same", map[string]any{"title": "a"})

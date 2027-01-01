@@ -45,6 +45,8 @@ svc.SetCollectionTenantField("crm", "audit_log", "")
 
 Shared collections are never filtered or stamped by tenant, and their patches may change any field allowed by the schema. This applies to REST, service calls, module actions, and MCP. Capabilities and PII rules still apply. See [ADR-0023](./.project/ADR-0023-tenant-isolation-list-query-mcp-tools-blob-streaming.md).
 
+Snapshot export and apply, sync, and conflict listing are tenant-filtered as well, and record IDs are unique per tenant, so two tenants may use the same ID. SQL drivers store blobs in 1 MiB chunks, so `PutBlobStream` and `OpenBlob` no longer buffer a whole blob in memory. See [ADR-0028](./.project/ADR-0028-tenant-isolation-snapshots-sync-ids-chunked-blobs.md).
+
 ### Strict tenant mode
 
 ```go

@@ -3,10 +3,8 @@ package sqlstore
 import (
 	"context"
 	"io"
-	"time"
 
 	"github.com/fastygo/server/pkg/ports"
-	"github.com/fastygo/server/pkg/store"
 )
 
 var _ ports.BlobStreamStore = (*Store)(nil)
@@ -27,29 +25,28 @@ func (s *Store) maxBlobBytes() int64 {
 }
 
 // PutBlobStream stores the content of r and returns its sha256 digest and size.
+// The content is spooled to a temporary file and stored in chunks, so memory use
+// does not grow with the blob size.
 func (s *Store) PutBlobStream(ctx context.Context, r io.Reader) (string, int64, error) {
-	data, digest, err := store.ReadBlob(r, s.maxBlobBytes())
-	if err != nil {
-		return "", 0, err
-	}
-	if _, err := s.conn(ctx).ExecContext(ctx, s.q(s.dialect.UpsertMediaBlobSQL()), digest, data, formatTime(time.Now().UTC())); err != nil {
-		return "", 0, err
-	}
-	return digest, int64(len(data)), nil
+	return s.putChunked(ctx, r)
 }
 
-// OpenBlob opens a blob for reading.
+// OpenBlob opens a blob for reading. Chunked blobs and blobs written before
+// chunked storage are both streamed.
 func (s *Store) OpenBlob(ctx context.Context, digest string) (io.ReadCloser, error) {
-	data, err := s.GetBlob(ctx, digest)
-	if err != nil {
-		return nil, err
-	}
-	return store.BlobReader(data), nil
+	return s.openBlob(ctx, digest)
 }
 
 // DeleteBlob removes a blob. Deleting a missing blob is not an error.
 func (s *Store) DeleteBlob(ctx context.Context, digest string) error {
-	_, err := s.conn(ctx).ExecContext(ctx, s.q(`DELETE FROM fastygo_media_blobs WHERE digest = ?`), digest)
+	var err error
+	err = s.blobTx(ctx, func(ctx context.Context) error {
+		if _, err := s.conn(ctx).ExecContext(ctx, s.q(`DELETE FROM fastygo_media_chunks WHERE digest = ?`), digest); err != nil {
+			return err
+		}
+		_, err := s.conn(ctx).ExecContext(ctx, s.q(`DELETE FROM fastygo_media_blobs WHERE digest = ?`), digest)
+		return err
+	})
 	return err
 }
 

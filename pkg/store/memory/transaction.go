@@ -47,6 +47,7 @@ type memoryState struct {
 	jobs        []queuedJob
 	indexDefs   indexSet
 	conflicts   map[string]map[string]domain.SyncConflict
+	tombData    map[string]map[[2]string]map[string]any
 }
 
 func (s *Store) saveState() memoryState {
@@ -59,6 +60,7 @@ func (s *Store) saveState() memoryState {
 		jobs:        slices.Clone(s.jobs),
 		indexDefs:   s.indexDefs.clone(),
 		conflicts:   cloneConflicts(s.conflicts),
+		tombData:    cloneTombData(s.tombData),
 	}
 	for id, cols := range s.records {
 		cp := make(map[string]map[string]domain.Record, len(cols))
@@ -102,6 +104,7 @@ func (s *Store) WithinTx(ctx context.Context, fn func(context.Context) error) (e
 			s.jobs = before.jobs
 			s.indexDefs = before.indexDefs
 			s.conflicts = before.conflicts
+			s.tombData = before.tombData
 		}
 	}()
 	if err := fn(context.WithValue(ctx, memoryTxKey{}, tx)); err != nil {

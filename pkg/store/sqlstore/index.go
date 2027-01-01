@@ -13,7 +13,7 @@ import (
 
 var _ ports.IndexStore = (*Store)(nil)
 
-const recordCols = "r.id, r.dataset_id, r.collection, r.version, r.revision, r.data_json, r.created_at, r.updated_at"
+const recordCols = "COALESCE(r.public_id, r.id), r.dataset_id, r.collection, r.version, r.revision, r.data_json, r.created_at, r.updated_at"
 
 func (s *Store) EnsureIndex(ctx context.Context, datasetID string, spec domain.IndexSpec) error {
 	if err := spec.Validate(); err != nil {
@@ -119,6 +119,14 @@ func (s *Store) indexes(ctx context.Context, datasetID, collection string) ([]do
 }
 
 func (s *Store) insertEntry(ctx context.Context, spec domain.IndexSpec, rec domain.Record) error {
+	sid, err := s.storageIDOf(ctx, rec)
+	if err != nil {
+		return err
+	}
+	return s.insertEntrySID(ctx, spec, rec, sid)
+}
+
+func (s *Store) insertEntrySID(ctx context.Context, spec domain.IndexSpec, rec domain.Record, sid string) error {
 	key, ok := spec.Key(rec.Data)
 	if !ok {
 		return nil
@@ -128,19 +136,19 @@ func (s *Store) insertEntry(ctx context.Context, spec domain.IndexSpec, rec doma
 		uniq = key
 	}
 	_, err := s.conn(ctx).ExecContext(ctx, s.q(`INSERT INTO fastygo_index_entries (dataset_id, collection, name, record_id, idx_key, uniq_key)
-		VALUES (?, ?, ?, ?, ?, ?)`), rec.DatasetID, rec.Collection, spec.Name, rec.ID, key, uniq)
+		VALUES (?, ?, ?, ?, ?, ?)`), rec.DatasetID, rec.Collection, spec.Name, sid, key, uniq)
 	if s.dialect.IsUniqueViolation(err) {
 		return fmt.Errorf("%w: unique index %q on %q", domain.ErrDuplicate, spec.Name, rec.Collection)
 	}
 	return err
 }
 
-func (s *Store) dropEntries(ctx context.Context, datasetID, collection, id string) error {
+func (s *Store) dropEntries(ctx context.Context, datasetID, collection, sid string) error {
 	specs, err := s.indexes(ctx, datasetID, collection)
 	if err != nil {
 		return err
 	}
-	return s.dropSpecEntries(ctx, specs, datasetID, collection, id)
+	return s.dropSpecEntries(ctx, specs, datasetID, collection, sid)
 }
 
 // dropSpecEntries addresses rows by their full primary key.
@@ -159,11 +167,15 @@ func (s *Store) reindex(ctx context.Context, rec domain.Record) error {
 	if err != nil || len(specs) == 0 {
 		return err
 	}
-	if err := s.dropSpecEntries(ctx, specs, rec.DatasetID, rec.Collection, rec.ID); err != nil {
+	sid, err := s.storageIDOf(ctx, rec)
+	if err != nil {
+		return err
+	}
+	if err := s.dropSpecEntries(ctx, specs, rec.DatasetID, rec.Collection, sid); err != nil {
 		return err
 	}
 	for _, spec := range specs {
-		if err := s.insertEntry(ctx, spec, rec); err != nil {
+		if err := s.insertEntrySID(ctx, spec, rec, sid); err != nil {
 			return err
 		}
 	}
@@ -190,21 +202,32 @@ func (s *Store) reindexSnapshot(ctx context.Context, snap domain.Snapshot) error
 			continue
 		}
 		for _, id := range ids {
-			if err := s.dropSpecEntries(ctx, specs, snap.DatasetID, col, id); err != nil {
-				return err
+			for _, table := range []string{"fastygo_records", "fastygo_tombstones"} {
+				stored, err := s.rowsWithPublicID(ctx, table, snap.DatasetID, col, id)
+				if err != nil {
+					return err
+				}
+				for _, row := range stored {
+					if err := s.dropSpecEntries(ctx, specs, snap.DatasetID, col, row.storageID); err != nil {
+						return err
+					}
+				}
 			}
 		}
 		for _, id := range ids {
-			rec, err := s.GetRecord(ctx, snap.DatasetID, col, id)
-			if errors.Is(err, domain.ErrNotFound) {
-				continue
-			}
+			live, err := s.rowsWithPublicID(ctx, "fastygo_records", snap.DatasetID, col, id)
 			if err != nil {
 				return err
 			}
-			for _, spec := range specs {
-				if err := s.insertEntry(ctx, spec, rec); err != nil {
+			for _, row := range live {
+				rec, err := s.scanStored(ctx, snap.DatasetID, col, row.storageID)
+				if err != nil {
 					return err
+				}
+				for _, spec := range specs {
+					if err := s.insertEntrySID(ctx, spec, rec, row.storageID); err != nil {
+						return err
+					}
 				}
 			}
 		}
