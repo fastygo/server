@@ -51,5 +51,11 @@ jobs:
           go test -race -count=1 -v -run 'Live' ./pkg/store/postgres ./pkg/store/mariadb | tee live.log
           test "$(grep -c '^--- PASS' live.log)" -eq 6
           rm live.log
+      - name: PostgreSQL legacy upgrade and streaming blob memory
+        shell: bash
+        run: |
+          go test -race -count=1 -v -run '^TestPostgres(TenantUpgrade|BlobStreamingMemory)$' ./pkg/store/postgres | tee postgres-upgrade.log
+          test "$(grep -cE '^--- PASS: TestPostgres(TenantUpgrade|BlobStreamingMemory) ' postgres-upgrade.log)" -eq 2
+          rm postgres-upgrade.log
       - name: Push gate
         run: bash scripts/push-gate.sh
