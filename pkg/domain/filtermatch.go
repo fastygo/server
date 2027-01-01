@@ -12,19 +12,62 @@ func (lq ListQuery) MatchesList(data map[string]any) bool {
 		return false
 	}
 	for _, f := range lq.Predicates {
-		if !matchPredicate(f, data) {
+		if !f.Matches(data) {
 			return false
 		}
 	}
 	return true
 }
 
+// Matches reports whether data satisfies the predicate tree f.
+func (f Filter) Matches(data map[string]any) bool {
+	return matchPredicate(f, data)
+}
+
 func matchPredicate(f Filter, data map[string]any) bool {
+	switch f.op() {
+	case OpAnd:
+		for _, c := range f.Children {
+			if !matchPredicate(c, data) {
+				return false
+			}
+		}
+		return len(f.Children) > 0
+	case OpOr:
+		for _, c := range f.Children {
+			if matchPredicate(c, data) {
+				return true
+			}
+		}
+		return false
+	case OpNot:
+		if f.Child == nil {
+			return false
+		}
+		return !matchPredicate(*f.Child, data)
+	case OpIsNull:
+		v, ok := data[f.Field]
+		return !ok || v == nil
+	}
 	v, ok := data[f.Field]
 	if !ok || v == nil {
 		return false
 	}
 	switch f.op() {
+	case OpEq:
+		got, ok := scalarString(v)
+		if !ok {
+			return false
+		}
+		return got == f.Value
+	case OpNe:
+		got, ok := scalarString(v)
+		if !ok {
+			return false
+		}
+		return got != f.Value
+	case OpLt, OpLte, OpGt, OpGte:
+		return matchCompare(f.op(), v, f.Value)
 	case OpContains:
 		s, ok := v.(string)
 		if !ok {
@@ -61,6 +104,86 @@ func matchPredicate(f Filter, data map[string]any) bool {
 		return false
 	case OpRange:
 		return matchRange(v, f.From, f.To)
+	}
+	return false
+}
+
+func scalarString(v any) (string, bool) {
+	switch x := v.(type) {
+	case string:
+		return x, true
+	case bool:
+		return strconv.FormatBool(x), true
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64), true
+	case float32:
+		return strconv.FormatFloat(float64(x), 'f', -1, 64), true
+	case int:
+		return strconv.Itoa(x), true
+	case int64:
+		return strconv.FormatInt(x, 10), true
+	default:
+		return "", false
+	}
+}
+
+func matchCompare(op string, v any, bound string) bool {
+	if num, ok := toFloat64(v); ok {
+		b, err := strconv.ParseFloat(bound, 64)
+		if err != nil {
+			return false
+		}
+		return cmpFloat(op, num, b)
+	}
+	if s, ok := v.(string); ok {
+		// If both string value and bound are numeric (e.g. Entity v3 decimal), compare numerically when bound is numeric?
+		// Wait: keep string comparison consistent with SQL textExpr unless field is decimal (handled by typed path).
+		return cmpString(op, s, bound)
+	}
+	return false
+}
+
+func toFloat64(v any) (float64, bool) {
+	switch x := v.(type) {
+	case float64:
+		return x, true
+	case float32:
+		return float64(x), true
+	case int:
+		return float64(x), true
+	case int64:
+		return float64(x), true
+	case int32:
+		return float64(x), true
+	default:
+		return 0, false
+	}
+}
+
+func cmpFloat(op string, a, b float64) bool {
+	switch op {
+	case OpLt:
+		return a < b
+	case OpLte:
+		return a <= b
+	case OpGt:
+		return a > b
+	case OpGte:
+		return a >= b
+	}
+	return false
+}
+
+func cmpString(op string, a, b string) bool {
+	switch op {
+	case OpLt:
+		return a < b
+	case OpLte:
+		return a <= b
+	case OpGt:
+		return a > b
+	case OpGte:
+		return a >= b
 	}
 	return false
 }

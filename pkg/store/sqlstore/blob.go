@@ -49,4 +49,3 @@ func (s *Store) DeleteBlob(ctx context.Context, digest string) error {
 	})
 	return err
 }
-

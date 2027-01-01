@@ -104,14 +104,26 @@ type Eq struct {
 	Value string `json:"value"`
 }
 
-// ListQuery selects records whose fields equal every filter, ordered by ID.
+// SortField declares one ORDER BY key for ListQuery.
+// NULL and missing values always sort last in both ascending and descending order,
+// with a stable tie-break by record ID ascending.
+type SortField struct {
+	Field string `json:"field"`
+	Desc  bool   `json:"desc,omitempty"`
+}
+
+// ListQuery selects records whose fields match every filter and predicate.
+// When OrderBy is empty and Offset is zero, records are ordered by ID with optional Cursor pagination.
+// When OrderBy or Offset is set, records are ordered by OrderBy (tie-broken by ID ASC) with Offset/Limit.
 // Unlike Query, a zero Limit returns every matching record.
 type ListQuery struct {
 	Filters []Eq `json:"filters,omitempty"`
-	// Predicates holds contains, in, hasAny and range filters.
-	Predicates []Filter `json:"-"`
-	Cursor     string   `json:"cursor,omitempty"`
-	Limit      int      `json:"limit,omitempty"`
+	// Predicates holds arbitrary boolean filter trees and comparison predicates.
+	Predicates []Filter    `json:"-"`
+	OrderBy    []SortField `json:"orderBy,omitempty"`
+	Cursor     string      `json:"cursor,omitempty"`
+	Offset     int         `json:"offset,omitempty"`
+	Limit      int         `json:"limit,omitempty"`
 }
 
 // Query converts lq into the equivalent page Query.
@@ -119,6 +131,12 @@ type ListQuery struct {
 func (lq ListQuery) Query() (q Query, all bool, err error) {
 	if lq.Limit < 0 || lq.Limit > MaxPageSize {
 		return q, false, fmt.Errorf("%w: limit must be between 1 and %d", ErrValidation, MaxPageSize)
+	}
+	if lq.Offset < 0 {
+		return q, false, fmt.Errorf("%w: offset must be non-negative", ErrValidation)
+	}
+	if lq.Cursor != "" && (len(lq.OrderBy) > 0 || lq.Offset > 0) {
+		return q, false, fmt.Errorf("%w: cursor cannot be combined with orderBy or offset", ErrValidation)
 	}
 	q = Query{Cursor: lq.Cursor, Limit: lq.Limit}
 	if len(lq.Filters) > 0 {

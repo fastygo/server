@@ -6,10 +6,78 @@ import (
 	"strings"
 
 	"github.com/fastygo/server/pkg/domain"
+	"github.com/fastygo/server/pkg/entity"
 )
 
-func (s *Store) predicateSQL(f domain.Filter) (string, []any, error) {
-	switch f.Op {
+func (s *Store) quoteIdent(name string) string {
+	if s.dialect.Name() == "mariadb" {
+		return "`" + strings.ReplaceAll(name, "`", "``") + "`"
+	}
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+}
+
+func (s *Store) predicateSQL(f domain.Filter, col *entity.Collection) (string, []any, error) {
+	op := f.Op
+	if op == "" {
+		op = domain.OpEq
+	}
+	switch op {
+	case domain.OpAnd, domain.OpOr:
+		if len(f.Children) == 0 {
+			return "", nil, fmt.Errorf("%w: %s requires children", domain.ErrValidation, op)
+		}
+		parts := make([]string, 0, len(f.Children))
+		var args []any
+		for _, c := range f.Children {
+			cond, cargs, err := s.predicateSQL(c, col)
+			if err != nil {
+				return "", nil, err
+			}
+			parts = append(parts, "("+cond+")")
+			args = append(args, cargs...)
+		}
+		joiner := " AND "
+		if op == domain.OpOr {
+			joiner = " OR "
+		}
+		return "(" + strings.Join(parts, joiner) + ")", args, nil
+	case domain.OpNot:
+		if f.Child == nil {
+			return "", nil, fmt.Errorf("%w: not requires a child predicate", domain.ErrValidation)
+		}
+		cond, cargs, err := s.predicateSQL(*f.Child, col)
+		if err != nil {
+			return "", nil, err
+		}
+		if s.dialect.Name() == "postgres" {
+			return "(NOT COALESCE((" + cond + "), FALSE))", cargs, nil
+		}
+		return "(NOT COALESCE((" + cond + "), 0))", cargs, nil
+	}
+	if !jsonField.MatchString(f.Field) {
+		return "", nil, fmt.Errorf("%w: invalid filter field %q", domain.ErrValidation, f.Field)
+	}
+	fieldType := ""
+	if col != nil {
+		if fd, ok := col.ResolveField(f.Field); ok {
+			fieldType = fd.Type
+		}
+	}
+	switch op {
+	case domain.OpIsNull:
+		return s.isNullSQL(f.Field), nil, nil
+	case domain.OpEq:
+		return s.scalarExpr(f.Field) + " = ?", []any{f.Value}, nil
+	case domain.OpNe:
+		return s.scalarExpr(f.Field) + " <> ?", []any{f.Value}, nil
+	case domain.OpLt:
+		return s.compareSQL(f.Field, fieldType, "<", f.Value)
+	case domain.OpLte:
+		return s.compareSQL(f.Field, fieldType, "<=", f.Value)
+	case domain.OpGt:
+		return s.compareSQL(f.Field, fieldType, ">", f.Value)
+	case domain.OpGte:
+		return s.compareSQL(f.Field, fieldType, ">=", f.Value)
 	case domain.OpContains:
 		return s.containsSQL(f.Field), []any{domain.LikeContains(f.Value)}, nil
 	case domain.OpIn:
@@ -27,6 +95,30 @@ func jsonPath(field string) string {
 	return "'$.\"" + field + "\"'"
 }
 
+func (s *Store) isNullSQL(field string) string {
+	path := jsonPath(field)
+	switch s.dialect.Name() {
+	case "postgres":
+		return "((r.data_json -> '" + field + "') IS NULL OR jsonb_typeof(r.data_json -> '" + field + "') = 'null')"
+	case "mariadb":
+		return "(JSON_EXTRACT(r.data_json, " + path + ") IS NULL OR JSON_TYPE(JSON_EXTRACT(r.data_json, " + path + ")) = 'NULL')"
+	default:
+		return "(json_type(r.data_json, " + path + ") IS NULL OR json_type(r.data_json, " + path + ") = 'null')"
+	}
+}
+
+func (s *Store) nonNullMarkerSQL(field string) string {
+	path := jsonPath(field)
+	switch s.dialect.Name() {
+	case "postgres":
+		return "CASE WHEN (r.data_json -> '" + field + "') IS NOT NULL AND jsonb_typeof(r.data_json -> '" + field + "') != 'null' THEN 1 END"
+	case "mariadb":
+		return "CASE WHEN JSON_EXTRACT(r.data_json, " + path + ") IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(r.data_json, " + path + ")) != 'NULL' THEN 1 END"
+	default:
+		return "CASE WHEN json_type(r.data_json, " + path + ") IS NOT NULL AND json_type(r.data_json, " + path + ") != 'null' THEN 1 END"
+	}
+}
+
 func (s *Store) textExpr(field string) string {
 	path := jsonPath(field)
 	switch s.dialect.Name() {
@@ -36,6 +128,64 @@ func (s *Store) textExpr(field string) string {
 		return "(CASE WHEN JSON_TYPE(JSON_EXTRACT(r.data_json, " + path + ")) = 'STRING' THEN JSON_UNQUOTE(JSON_EXTRACT(r.data_json, " + path + ")) END)"
 	default:
 		return "(CASE WHEN json_type(r.data_json, " + path + ") = 'text' THEN json_extract(r.data_json, " + path + ") END)"
+	}
+}
+
+func (s *Store) textCollateExpr(field string) string {
+	path := jsonPath(field)
+	switch s.dialect.Name() {
+	case "postgres":
+		return "(CASE WHEN jsonb_typeof(r.data_json -> '" + field + "') = 'string' THEN (r.data_json ->> '" + field + "') COLLATE \"C\" END)"
+	case "mariadb":
+		return "(CASE WHEN JSON_TYPE(JSON_EXTRACT(r.data_json, " + path + ")) = 'STRING' THEN BINARY JSON_UNQUOTE(JSON_EXTRACT(r.data_json, " + path + ")) END)"
+	default:
+		return "(CASE WHEN json_type(r.data_json, " + path + ") = 'text' THEN json_extract(r.data_json, " + path + ") END)"
+	}
+}
+
+func (s *Store) numExpr(field, fieldType string) string {
+	path := jsonPath(field)
+	if fieldType == "decimal" {
+		switch s.dialect.Name() {
+		case "postgres":
+			return "(CASE WHEN jsonb_typeof(r.data_json -> '" + field + "') IN ('number', 'string') THEN (r.data_json ->> '" + field + "')::double precision END)"
+		case "mariadb":
+			return "(CASE WHEN JSON_TYPE(JSON_EXTRACT(r.data_json, " + path + ")) IN ('INTEGER', 'DOUBLE', 'STRING') THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(r.data_json, " + path + ")) AS DOUBLE) END)"
+		default:
+			return "(CASE WHEN json_type(r.data_json, " + path + ") IN ('integer', 'real', 'text') THEN CAST(json_extract(r.data_json, " + path + ") AS REAL) END)"
+		}
+	}
+	switch s.dialect.Name() {
+	case "postgres":
+		return "(CASE WHEN jsonb_typeof(r.data_json -> '" + field + "') = 'number' THEN (r.data_json ->> '" + field + "')::double precision END)"
+	case "mariadb":
+		return "(CASE WHEN JSON_TYPE(JSON_EXTRACT(r.data_json, " + path + ")) IN ('INTEGER', 'DOUBLE') THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(r.data_json, " + path + ")) AS DOUBLE) END)"
+	default:
+		return "(CASE WHEN json_type(r.data_json, " + path + ") IN ('integer', 'real') THEN CAST(json_extract(r.data_json, " + path + ") AS REAL) END)"
+	}
+}
+
+func (s *Store) intExpr(field string) string {
+	path := jsonPath(field)
+	switch s.dialect.Name() {
+	case "postgres":
+		return "(CASE WHEN jsonb_typeof(r.data_json -> '" + field + "') = 'number' THEN (r.data_json ->> '" + field + "')::bigint END)"
+	case "mariadb":
+		return "(CASE WHEN JSON_TYPE(JSON_EXTRACT(r.data_json, " + path + ")) IN ('INTEGER', 'DOUBLE') THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(r.data_json, " + path + ")) AS SIGNED) END)"
+	default:
+		return "(CASE WHEN json_type(r.data_json, " + path + ") IN ('integer', 'real') THEN CAST(json_extract(r.data_json, " + path + ") AS INTEGER) END)"
+	}
+}
+
+func (s *Store) boolIntExpr(field string) string {
+	path := jsonPath(field)
+	switch s.dialect.Name() {
+	case "postgres":
+		return "(CASE WHEN jsonb_typeof(r.data_json -> '" + field + "') = 'boolean' THEN CASE WHEN (r.data_json -> '" + field + "')::boolean THEN 1 ELSE 0 END END)"
+	case "mariadb":
+		return "(CASE WHEN JSON_TYPE(JSON_EXTRACT(r.data_json, " + path + ")) = 'BOOLEAN' THEN CASE WHEN LOWER(JSON_UNQUOTE(JSON_EXTRACT(r.data_json, " + path + "))) = 'true' THEN 1 ELSE 0 END END)"
+	default:
+		return "(CASE json_type(r.data_json, " + path + ") WHEN 'true' THEN 1 WHEN 'false' THEN 0 END)"
 	}
 }
 
@@ -60,6 +210,52 @@ func (s *Store) scalarExpr(field string) string {
 	default:
 		return "(CASE json_type(r.data_json, " + path + ") WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' WHEN 'text' THEN json_extract(r.data_json, " + path + ") WHEN 'integer' THEN CAST(json_extract(r.data_json, " + path + ") AS TEXT) WHEN 'real' THEN CAST(json_extract(r.data_json, " + path + ") AS TEXT) END)"
 	}
+}
+
+func (s *Store) scalarCollateExpr(field string) string {
+	if s.dialect.Name() == "postgres" {
+		return "(" + s.scalarExpr(field) + " COLLATE \"C\")"
+	}
+	return s.scalarExpr(field)
+}
+
+func (s *Store) boundCastSQL() string {
+	switch s.dialect.Name() {
+	case "postgres":
+		return "CAST(? AS DOUBLE PRECISION)"
+	case "mariadb":
+		return "CAST(? AS DOUBLE)"
+	default:
+		return "CAST(? AS REAL)"
+	}
+}
+
+func (s *Store) compareSQL(field, fieldType, op, value string) (string, []any, error) {
+	if entity.IsNumericType(fieldType) {
+		if _, err := strconv.ParseFloat(value, 64); err != nil {
+			return "1 = 0", nil, nil
+		}
+		num := s.numExpr(field, fieldType)
+		return "(" + num + " IS NOT NULL AND " + num + " " + op + " " + s.boundCastSQL() + ")", []any{value}, nil
+	}
+	if fieldType != "" {
+		text := s.textCollateExpr(field)
+		if s.dialect.Name() == "postgres" {
+			return "(" + text + " IS NOT NULL AND " + text + " " + op + " (? COLLATE \"C\"))", []any{value}, nil
+		}
+		return "(" + text + " IS NOT NULL AND " + text + " " + op + " ?)", []any{value}, nil
+	}
+	text := s.textCollateExpr(field)
+	textCond := "(" + text + " IS NOT NULL AND " + text + " " + op + " ?)"
+	if s.dialect.Name() == "postgres" {
+		textCond = "(" + text + " IS NOT NULL AND " + text + " " + op + " (? COLLATE \"C\"))"
+	}
+	if _, err := strconv.ParseFloat(value, 64); err != nil {
+		return textCond, []any{value}, nil
+	}
+	num := s.numExpr(field, "")
+	numCond := "(" + num + " IS NOT NULL AND " + num + " " + op + " " + s.boundCastSQL() + ")"
+	return "(" + numCond + " OR " + textCond + ")", []any{value, value}, nil
 }
 
 func usable(values []string) []string {

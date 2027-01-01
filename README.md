@@ -121,3 +121,11 @@ Unique indexes, including `uniqueWith` and explicitly declared unique indexes, t
 ## List filters and streaming export
 
 `records.list` still accepts equality filters as `{"field","value"}`. The same `filters` array may also contain `{"op":"contains","field","value"}` (case-insensitive substring; Unicode lowercasing, without folding U+0451 to U+0435), `{"op":"in","field","values"}`, `{"op":"hasAny","field","values"}` for JSON-array tags, and `{"op":"range","field","from","to"}` (inclusive `from`, exclusive `to`; either bound optional). `{"op":"eq","field","value"}` is accepted as equality. Memory, SQLite, PostgreSQL and MariaDB evaluate these predicates before cursor pagination and keep tenant scope and strict mode. A filter on a PII field, including `contains`, requires `pii.read`, the same capability required to read that field. `(*service.CoreService).StreamRecords` walks matching records in cursor batches of at most 100 and applies the same filters, tenant scope and PII masking as list. See [ADR-0025](./.project/ADR-0025-list-filters-and-streaming-export.md).
+
+## Aggregation and Top-N queries
+
+`ports.RecordAggregator` and `(*service.CoreService).Aggregate` run SQL-pushed aggregations (`count`, `sum`, `avg`, `min`, `max`) with optional `GroupBy`, `OrderBy`, group `Limit`, and an arbitrary boolean `Where` predicate tree (`and`, `or`, `not`, `eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `in`, `isNull`, `contains`, `hasAny`, `range`). `ListRecordsQuery` accepts the same boolean `domain.Filter` trees in `Predicates` plus multi-field `OrderBy` (with `NULLS LAST` and stable tie-break by public record ID) and `Offset`/`Limit` pushed to SQL without loading full collections into memory.
+
+- Tenant scope and strict mode apply before filtering, grouping, and sorting.
+- Entity v3 field existence and type rules are validated (`domain.ErrValidation`), and referencing any PII field requires `pii.read` (`domain.ErrForbidden`).
+- Semantics are identical across Memory, SQLite, PostgreSQL, and MariaDB. See [ADR-0029](./.project/ADR-0029-sql-aggregation-and-top-n-queries.md).

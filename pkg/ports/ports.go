@@ -2,8 +2,8 @@ package ports
 
 import (
 	"context"
-	"io"
 	"encoding/json"
+	"io"
 	"time"
 
 	"github.com/fastygo/server/pkg/domain"
@@ -154,4 +154,10 @@ type BlobStreamStore interface {
 	PutBlobStream(ctx context.Context, r io.Reader) (digest string, size int64, err error)
 	OpenBlob(ctx context.Context, digest string) (io.ReadCloser, error)
 	DeleteBlob(ctx context.Context, digest string) error
+}
+
+// RecordAggregator runs SQL-pushed aggregation queries over a collection.
+// Tenant scopes carried by ctx apply before filtering and grouping.
+type RecordAggregator interface {
+	Aggregate(ctx context.Context, datasetID, collection string, spec domain.AggregateSpec) (domain.AggregateResult, error)
 }

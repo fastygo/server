@@ -55,4 +55,3 @@ func (s *Store) DeleteBlob(ctx context.Context, digest string) error {
 	delete(s.blobs, digest)
 	return nil
 }
-

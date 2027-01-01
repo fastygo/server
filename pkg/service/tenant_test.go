@@ -136,4 +136,4 @@ func (m actionModule) Actions() map[string]ports.ActionHandler {
 	}
 }
 func (actionModule) ActionCapabilities() map[string]domain.Capability { return nil }
-func (actionModule) MCPTools() []ports.MCPToolSpec                   { return nil }
+func (actionModule) MCPTools() []ports.MCPToolSpec                    { return nil }
