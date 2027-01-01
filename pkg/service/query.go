@@ -71,16 +71,33 @@ func (s *CoreService) ListRecordsQuery(ctx context.Context, p domain.Principal, 
 	if err := lq.ValidateFilters(); err != nil {
 		return domain.Page{}, err
 	}
-	for _, f := range lq.FilterFieldsAll() {
-		if domain.IsSystemTimeField(f) {
-			continue
-		}
+	checkFilter := func(f string) error {
 		fd, ok := col.ResolveField(f)
 		if !ok {
-			return domain.Page{}, fmt.Errorf("%w: unknown filter field %q", domain.ErrValidation, f)
+			return fmt.Errorf("%w: unknown filter field %q", domain.ErrValidation, f)
 		}
 		if (fd.IsPII() || col.PII) && !pii {
-			return domain.Page{}, fmt.Errorf("%w: filter on %q requires %s", domain.ErrForbidden, f, domain.CapPIIRead)
+			return fmt.Errorf("%w: filter on %q requires %s", domain.ErrForbidden, f, domain.CapPIIRead)
+		}
+		return nil
+	}
+	// Plain equality filters always address record data fields, including createdAt and updatedAt.
+	plain := make(map[string]bool, len(lq.Filters))
+	for _, f := range lq.Filters {
+		if f.Field == "" || plain[f.Field] {
+			continue
+		}
+		plain[f.Field] = true
+		if err := checkFilter(f.Field); err != nil {
+			return domain.Page{}, err
+		}
+	}
+	for _, f := range lq.FilterFieldsAll() {
+		if plain[f] || domain.IsSystemTimeField(f) {
+			continue
+		}
+		if err := checkFilter(f); err != nil {
+			return domain.Page{}, err
 		}
 	}
 	for _, f := range lq.SortFields() {

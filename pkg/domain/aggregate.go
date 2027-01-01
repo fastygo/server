@@ -40,7 +40,7 @@ type AggregateSort struct {
 type AggregateSpec struct {
 	// Where is an optional arbitrary boolean filter predicate pushed to SQL WHERE.
 	Where *Filter `json:"where,omitempty"`
-	// GroupBy lists 0..n entity fields (or system timestamp columns createdAt/updatedAt) to group by.
+	// GroupBy lists 0..n entity fields (or system timestamp columns $createdAt/$updatedAt) to group by.
 	GroupBy []string `json:"groupBy,omitempty"`
 	// Groups lists additional grouping keys evaluated after GroupBy. A group may carry a time
 	// Bucket (day, week, month; UTC) on a system timestamp column and an Alias used as the
@@ -91,7 +91,7 @@ func (s AggregateSpec) Validate() error {
 	}
 	groupSet := make(map[string]bool, len(s.GroupBy)+len(s.Groups))
 	for _, g := range s.GroupBy {
-		if strings.TrimSpace(g) == "" || !validFilterFieldRe.MatchString(g) {
+		if strings.TrimSpace(g) == "" || !validQueryField(g) {
 			return fmt.Errorf("%w: invalid groupBy field %q", ErrValidation, g)
 		}
 		if groupSet[g] {
@@ -100,7 +100,7 @@ func (s AggregateSpec) Validate() error {
 		groupSet[g] = true
 	}
 	for _, g := range s.Groups {
-		if strings.TrimSpace(g.Field) == "" || !validFilterFieldRe.MatchString(g.Field) {
+		if strings.TrimSpace(g.Field) == "" || !validQueryField(g.Field) {
 			return fmt.Errorf("%w: invalid group field %q", ErrValidation, g.Field)
 		}
 		if g.Alias != "" && !validFilterFieldRe.MatchString(g.Alias) {
@@ -110,7 +110,7 @@ func (s AggregateSpec) Validate() error {
 		case "":
 		case BucketDay, BucketWeek, BucketMonth:
 			if !IsSystemTimeField(g.Field) {
-				return fmt.Errorf("%w: bucket %q requires a system timestamp column (createdAt or updatedAt), got %q", ErrValidation, g.Bucket, g.Field)
+				return fmt.Errorf("%w: bucket %q requires a system timestamp column ($createdAt or $updatedAt), got %q", ErrValidation, g.Bucket, g.Field)
 			}
 		default:
 			return fmt.Errorf("%w: unknown bucket %q", ErrValidation, g.Bucket)

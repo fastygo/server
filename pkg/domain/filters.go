@@ -111,7 +111,7 @@ func (f Filter) validateDepth(depth int) error {
 	if strings.TrimSpace(f.Field) == "" {
 		return fmt.Errorf("%w: empty filter field", ErrValidation)
 	}
-	if !validFilterFieldRe.MatchString(f.Field) {
+	if !validQueryField(f.Field) {
 		return fmt.Errorf("%w: invalid filter field %q", ErrValidation, f.Field)
 	}
 	switch f.op() {
@@ -377,7 +377,7 @@ func (lq ListQuery) ValidateFilters() error {
 		if strings.TrimSpace(sf.Field) == "" {
 			return fmt.Errorf("%w: empty orderBy field", ErrValidation)
 		}
-		if !validFilterFieldRe.MatchString(sf.Field) {
+		if !validQueryField(sf.Field) {
 			return fmt.Errorf("%w: invalid orderBy field %q", ErrValidation, sf.Field)
 		}
 	}

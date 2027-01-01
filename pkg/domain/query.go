@@ -117,6 +117,7 @@ type SortField struct {
 // When OrderBy or Offset is set, records are ordered by OrderBy (tie-broken by ID ASC) with Offset/Limit.
 // Unlike Query, a zero Limit returns every matching record.
 type ListQuery struct {
+	// Filters holds plain equality filters on record data fields only.
 	Filters []Eq `json:"filters,omitempty"`
 	// Predicates holds arbitrary boolean filter trees and comparison predicates.
 	Predicates []Filter    `json:"-"`

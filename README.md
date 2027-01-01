@@ -132,7 +132,13 @@ Unique indexes, including `uniqueWith` and explicitly declared unique indexes, t
 
 ### Time buckets on system timestamps
 
-`AggregateSpec.Groups []domain.AggregateGroup` adds grouping keys after `GroupBy`. `AggregateGroup{Field, Bucket, Alias}` may reference the system columns `createdAt` and `updatedAt` with `Bucket` `day`, `week` (ISO week, Monday start), or `month`, all in UTC. Bucket values are canonical RFC3339 UTC bucket starts such as `2026-12-28T00:00:00Z` on every driver. `createdAt` and `updatedAt` are also accepted in `Where`/`Predicates` (`eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `in`, `range`, `isNull`; RFC3339 bounds), in aggregate `OrderBy`, and in Top-N `ListQuery.OrderBy`, and always mean the system columns. Example trend spec:
+`AggregateSpec.Groups []domain.AggregateGroup` adds grouping keys after `GroupBy`. `AggregateGroup{Field, Bucket, Alias}` may reference the system columns `$createdAt` and `$updatedAt` (`domain.SystemFieldCreatedAt`, `domain.SystemFieldUpdatedAt`) with `Bucket` `day`, `week` (ISO week, Monday start), or `month`, all in UTC. Bucket values are canonical RFC3339 UTC bucket starts such as `2026-12-28T00:00:00Z` on every driver. `$createdAt` and `$updatedAt` are also accepted in `GroupBy`, `Where`/`Predicates` (`eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `in`, `range`, `isNull`; RFC3339 bounds), and Top-N `ListQuery.OrderBy`. Aggregate `OrderBy` refers to group keys or metric aliases.
+
+Without an `Alias`, a group's result key is its field name unchanged, so grouping by `$createdAt` returns `$createdAt`, distinct from a data field named `createdAt`. Set `Alias` to choose another key.
+
+Bare `createdAt` and `updatedAt` are ordinary data fields: they must be declared by the collection, otherwise the query returns `domain.ErrValidation`. Buckets on them are rejected. Plain equality `ListQuery.Filters` always address data fields.
+
+**Breaking change:** commit d54153f treated bare `createdAt`/`updatedAt` as system columns. Use the `$`-prefixed names to query system timestamps.
 
 ```go
 spec := domain.AggregateSpec{

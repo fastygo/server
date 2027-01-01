@@ -66,7 +66,7 @@ func BenchmarkSQLiteTrend100k(b *testing.B) {
 	for _, bucket := range []string{domain.BucketDay, domain.BucketMonth} {
 		spec := domain.AggregateSpec{
 			Where:   &pred,
-			Groups:  []domain.AggregateGroup{{Field: "createdAt", Bucket: bucket, Alias: "bucket"}},
+			Groups:  []domain.AggregateGroup{{Field: "$createdAt", Bucket: bucket, Alias: "bucket"}},
 			Metrics: []domain.AggregateMetric{{Alias: "cnt", Op: domain.AggCount}},
 			OrderBy: []domain.AggregateSort{{Field: "bucket"}},
 		}

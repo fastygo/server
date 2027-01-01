@@ -24,8 +24,14 @@ func (s *Store) ListRecordsQuery(ctx context.Context, datasetID, collection stri
 	if err := lq.ValidateFilters(); err != nil {
 		return domain.Page{}, err
 	}
+	// Plain equality filters always address record data.
+	for _, f := range lq.Filters {
+		if f.Field != "" && !filterField.MatchString(f.Field) {
+			return domain.Page{}, fmt.Errorf("%w: invalid filter field %q", domain.ErrValidation, f.Field)
+		}
+	}
 	for _, f := range lq.FilterFieldsAll() {
-		if !filterField.MatchString(f) {
+		if !filterField.MatchString(f) && !domain.IsSystemTimeField(f) {
 			return domain.Page{}, fmt.Errorf("%w: invalid filter field %q", domain.ErrValidation, f)
 		}
 	}

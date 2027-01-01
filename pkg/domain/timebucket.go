@@ -7,10 +7,11 @@ import (
 )
 
 // System timestamp columns stored outside record data (fastygo_records.created_at / updated_at).
-// In filters, groupBy, Groups, and OrderBy these names always refer to the system columns.
+// In predicates, GroupBy, Groups, and ListQuery.OrderBy these explicit names refer to the system columns.
+// Bare createdAt and updatedAt always refer to ordinary record data fields.
 const (
-	SystemFieldCreatedAt = "createdAt"
-	SystemFieldUpdatedAt = "updatedAt"
+	SystemFieldCreatedAt = "$createdAt"
+	SystemFieldUpdatedAt = "$updatedAt"
 )
 
 // Time bucket units for AggregateGroup. All buckets are computed in UTC.
@@ -23,18 +24,19 @@ const (
 // BucketTimeLayout is the canonical RFC3339 UTC layout of bucket start values.
 const BucketTimeLayout = "2006-01-02T15:04:05Z"
 
-// IsSystemTimeField reports whether field names a system timestamp column.
+// IsSystemTimeField reports whether field is exactly $createdAt or $updatedAt.
 func IsSystemTimeField(field string) bool {
 	return field == SystemFieldCreatedAt || field == SystemFieldUpdatedAt
 }
 
 // AggregateGroup is one grouping key of AggregateSpec.Groups.
 type AggregateGroup struct {
-	// Field is an entity field or a system timestamp column (createdAt, updatedAt).
+	// Field is an entity field or a system timestamp column ($createdAt, $updatedAt).
 	Field string `json:"field"`
 	// Bucket is optional: "day", "week" (ISO, Monday start), or "month". Only valid on system timestamp columns.
 	Bucket string `json:"bucket,omitempty"`
-	// Alias is the key under which the group value appears in AggregateRow.Group. Empty means Field.
+	// Alias is the key under which the group value appears in AggregateRow.Group. Empty means Field,
+	// including the $ prefix of system columns, so system and data groups have distinct default keys.
 	Alias string `json:"alias,omitempty"`
 }
 
@@ -53,6 +55,11 @@ func (s AggregateSpec) EffectiveGroups() []AggregateGroup {
 		out = append(out, AggregateGroup{Field: g})
 	}
 	return append(out, s.Groups...)
+}
+
+// validQueryField accepts an ordinary data field name or one of the explicit system timestamp columns.
+func validQueryField(field string) bool {
+	return IsSystemTimeField(field) || validFilterFieldRe.MatchString(field)
 }
 
 // ParseFilterTime parses an RFC3339 timestamp used as a bound on a system timestamp column.

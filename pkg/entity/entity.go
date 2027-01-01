@@ -175,6 +175,12 @@ func (Gate) ParseAndValidate(raw json.RawMessage) (Model, string, error) {
 		return Model{}, "", err
 	}
 	for _, col := range m.Collections {
+		for _, f := range col.Fields {
+			// The $ namespace is reserved for explicit system column references in queries.
+			if strings.HasPrefix(f.ForeignKey, "$") {
+				return Model{}, "", fmt.Errorf("%w: invalid foreignKey %q for field %q in %q: $ is reserved for system columns", domain.ErrValidation, f.ForeignKey, f.Name, col.Name)
+			}
+		}
 		if err := validatePIM(col); err != nil {
 			return Model{}, "", err
 		}
