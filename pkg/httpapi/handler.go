@@ -9,9 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fastygo/server/internal/requestbody"
+	"github.com/fastygo/server/internal/limits"
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/mcp"
+	"github.com/fastygo/server/pkg/requestbody"
 	"github.com/fastygo/server/pkg/service"
 )
 
@@ -64,23 +65,23 @@ type Config struct {
 // limits are rejected with domain.ErrValidation.
 func (c Config) Validate() error {
 	return errors.Join(
-		requestbody.Validate("MaxRequestBytes", c.MaxRequestBytes),
-		requestbody.Validate("MaxSnapshotBytes", c.MaxSnapshotBytes),
-		requestbody.Validate("MaxSnapshotImports", int64(c.MaxSnapshotImports)),
+		limits.Validate("MaxRequestBytes", c.MaxRequestBytes),
+		limits.Validate("MaxSnapshotBytes", c.MaxSnapshotBytes),
+		limits.Validate("MaxSnapshotImports", int64(c.MaxSnapshotImports)),
 		validateWait(c.SnapshotExportWait),
-		requestbody.Validate("RequestBodyIdleTimeout", int64(c.RequestBodyIdleTimeout)),
-		requestbody.Validate("RequestBodyWindow", int64(c.RequestBodyWindow)),
-		requestbody.Validate("RequestBodyMinBytes", c.RequestBodyMinBytes),
-		requestbody.Validate("SnapshotImportIdleTimeout", int64(c.SnapshotImportIdleTimeout)),
-		requestbody.Validate("SnapshotImportWindow", int64(c.SnapshotImportWindow)),
-		requestbody.Validate("SnapshotImportMinBytes", c.SnapshotImportMinBytes),
+		limits.Validate("RequestBodyIdleTimeout", int64(c.RequestBodyIdleTimeout)),
+		limits.Validate("RequestBodyWindow", int64(c.RequestBodyWindow)),
+		limits.Validate("RequestBodyMinBytes", c.RequestBodyMinBytes),
+		limits.Validate("SnapshotImportIdleTimeout", int64(c.SnapshotImportIdleTimeout)),
+		limits.Validate("SnapshotImportWindow", int64(c.SnapshotImportWindow)),
+		limits.Validate("SnapshotImportMinBytes", c.SnapshotImportMinBytes),
 	)
 }
 
 // Defaults for Config.MaxRequestBytes and Config.MaxSnapshotBytes.
 const (
-	DefaultMaxRequestBytes  int64 = requestbody.DefaultMaxRequestBytes
-	DefaultMaxSnapshotBytes int64 = requestbody.DefaultMaxSnapshotBytes
+	DefaultMaxRequestBytes  int64 = requestbody.DefaultMaxBytes
+	DefaultMaxSnapshotBytes int64 = 256 << 20
 )
 
 // Defaults for progress-based request body read deadlines.
@@ -88,9 +89,9 @@ const (
 	DefaultRequestBodyIdleTimeout          = requestbody.DefaultIdleTimeout
 	DefaultRequestBodyWindow               = requestbody.DefaultWindow
 	DefaultRequestBodyMinBytes       int64 = requestbody.DefaultMinBytes
-	DefaultSnapshotImportIdleTimeout       = requestbody.DefaultImportIdleTimeout
-	DefaultSnapshotImportWindow            = requestbody.DefaultImportWindow
-	DefaultSnapshotImportMinBytes    int64 = requestbody.DefaultImportMinBytes
+	DefaultSnapshotImportIdleTimeout       = 30 * time.Second
+	DefaultSnapshotImportWindow            = 40 * time.Second
+	DefaultSnapshotImportMinBytes    int64 = 256 << 10
 )
 
 // Handler exposes CoreService over standard net/http (zero framework coupling).
@@ -122,8 +123,8 @@ func NewHandler(svc *service.CoreService, cfg Config, opts ...Option) (*Handler,
 		cfg.BasePath = "/api/v1"
 	}
 	cfg.BasePath = strings.TrimRight(cfg.BasePath, "/")
-	cfg.MaxRequestBytes = requestbody.Limit(cfg.MaxRequestBytes, DefaultMaxRequestBytes)
-	cfg.MaxSnapshotBytes = requestbody.Limit(cfg.MaxSnapshotBytes, DefaultMaxSnapshotBytes)
+	cfg.MaxRequestBytes = limits.Limit(cfg.MaxRequestBytes, DefaultMaxRequestBytes)
+	cfg.MaxSnapshotBytes = limits.Limit(cfg.MaxSnapshotBytes, DefaultMaxSnapshotBytes)
 	static := StaticTokens(cfg)
 	h := &Handler{
 		svc:     svc,
@@ -352,7 +353,9 @@ func (h *Handler) registerRoutes() {
 
 	h.protected("POST "+bp+"/datasets/{dataset}/actions/{action}", func(w http.ResponseWriter, r *http.Request) {
 		var input json.RawMessage
-		if err := requestbody.DecodeWithPolicy(w, r, h.cfg.MaxRequestBytes, &input, true, h.bodyPolicy()); err != nil {
+		opts := h.bodyOptions(h.cfg.MaxRequestBytes)
+		opts.AllowEmpty = true
+		if err := requestbody.DecodeJSON(w, r, opts, &input); err != nil {
 			h.writeErr(w, r, err)
 			return
 		}
@@ -439,14 +442,21 @@ func (h *Handler) registerRoutes() {
 		}
 		defer release()
 		var snap domain.Snapshot
-		policy := requestbody.Policy{
+		opts := requestbody.Options{
+			MaxBytes:    h.cfg.MaxSnapshotBytes,
 			IdleTimeout: h.cfg.SnapshotImportIdleTimeout,
 			Window:      h.cfg.SnapshotImportWindow,
 			MinBytes:    h.cfg.SnapshotImportMinBytes,
-			Import:      true,
 			Logger:      h.logger,
 		}
-		if err := requestbody.DecodeWithPolicy(w, r, h.cfg.MaxSnapshotBytes, &snap, false, policy); err != nil {
+		if opts.IdleTimeout == 0 {
+			opts.IdleTimeout = DefaultSnapshotImportIdleTimeout
+		}
+		if opts.Window == 0 {
+			opts.Window = DefaultSnapshotImportWindow
+		}
+		opts.MinBytes = limits.Limit(opts.MinBytes, DefaultSnapshotImportMinBytes)
+		if err := requestbody.DecodeJSON(w, r, opts, &snap); err != nil {
 			h.writeErr(w, r, err)
 			return
 		}
@@ -468,8 +478,9 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-func (h *Handler) bodyPolicy() requestbody.Policy {
-	return requestbody.Policy{
+func (h *Handler) bodyOptions(limit int64) requestbody.Options {
+	return requestbody.Options{
+		MaxBytes:    limit,
 		IdleTimeout: h.cfg.RequestBodyIdleTimeout,
 		Window:      h.cfg.RequestBodyWindow,
 		MinBytes:    h.cfg.RequestBodyMinBytes,
@@ -478,5 +489,5 @@ func (h *Handler) bodyPolicy() requestbody.Policy {
 }
 
 func (h *Handler) decodeJSON(w http.ResponseWriter, r *http.Request, limit int64, v any) error {
-	return requestbody.DecodeWithPolicy(w, r, limit, v, false, h.bodyPolicy())
+	return requestbody.DecodeJSON(w, r, h.bodyOptions(limit), v)
 }

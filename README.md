@@ -113,6 +113,8 @@ This repository does not wrap ResponseWriters for logging or status capture. Hos
 
 #### Unsupported read deadlines
 
+Hosts can call `requestbody.CheckDeadlineSupport(w)` to verify deadline support through their middleware.
+
 If `SetReadDeadline` returns `http.ErrNotSupported`, the decoder does not read the request body. It logs an error and returns HTTP 500 with `{"error":"body_deadline_unsupported"}` (`httpapi.ErrorCodeBodyDeadlineUnsupported`). MCP returns HTTP 500 with JSON-RPC internal error -32603 and `data.reason = "body_deadline_unsupported"`. An import slot is released by its existing deferred call. Hosts must add `Unwrap() http.ResponseWriter` to ResponseWriter middleware. `httptest.ResponseRecorder` does not support read deadlines; tests that call a handler directly can wrap it in a ResponseWriter that implements `SetReadDeadline(time.Time) error`, or use a real `httptest.Server`.
 
 ### Snapshot import concurrency
@@ -126,6 +128,47 @@ A full snapshot export waits for a free slot for up to `httpapi.Config.SnapshotE
 ### Deployment memory
 
 Operators should set `GOMEMLIMIT` below the container memory limit, leaving headroom for memory not tracked by the Go runtime (for example, 80–90% of the container limit). Allow enough memory for the configured snapshot size and concurrency. The server does not set `GOMEMLIMIT` itself.
+
+## Reusing body limits in host apps
+
+Host applications can use `github.com/fastygo/server/pkg/requestbody` for JSON, multipart, and binary request bodies. The server's own REST and MCP handlers use the same package.
+
+```go
+func panel(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Name string `json:"name"`
+	}
+	opts := requestbody.Options{MaxBytes: 64 << 10}
+	if err := requestbody.DecodeJSON(w, r, opts, &input); err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func upload(w http.ResponseWriter, r *http.Request) {
+	body, err := requestbody.Reader(w, r, requestbody.Options{MaxBytes: 10 << 20})
+	if err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	defer body.Close()
+	r.Body = body
+
+	if err := r.ParseMultipartForm(1 << 20); err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	defer r.MultipartForm.RemoveAll()
+	w.WriteHeader(http.StatusNoContent)
+}
+```
+
+The example imports `github.com/fastygo/server/pkg/httpapi`, `github.com/fastygo/server/pkg/requestbody`, and `net/http`. For a binary upload, read directly from the reader returned by `requestbody.Reader`. Always close that reader; closing it clears the read deadline without draining unread data.
+
+`requestbody.Options` sets `MaxBytes`, `IdleTimeout`, `Window`, and `MinBytes`. Zero fields use `requestbody.DefaultMaxBytes` (1 MiB), `requestbody.DefaultIdleTimeout` (10 seconds), `requestbody.DefaultWindow` (20 seconds), and `requestbody.DefaultMinBytes` (128 KiB). Negative values are rejected by `Options.Validate()` and when reading starts. `AllowEmpty` permits an empty JSON body, and `Logger` selects the logger for configuration errors.
+
+`httpapi.WriteError` and `httpapi.ClassifyError` map oversized bodies to 413, body timeouts to 408, and malformed JSON to 400. If the ResponseWriter does not support read deadlines, no body is read and the error maps to HTTP 500 `body_deadline_unsupported`. Every ResponseWriter wrapper must implement `Unwrap() http.ResponseWriter`. A host test can send a request through its middleware chain to a handler that calls `requestbody.CheckDeadlineSupport(w)` and fail if the result matches `errors.Is(err, http.ErrNotSupported)`.
 
 ## Architecture decisions
 

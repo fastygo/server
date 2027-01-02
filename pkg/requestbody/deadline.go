@@ -13,44 +13,6 @@ import (
 	"github.com/fastygo/server/internal/requesterr"
 )
 
-const (
-	DefaultIdleTimeout       = 10 * time.Second
-	DefaultWindow            = 20 * time.Second
-	DefaultMinBytes    int64 = 128 << 10
-
-	DefaultImportIdleTimeout       = 30 * time.Second
-	DefaultImportWindow            = 40 * time.Second
-	DefaultImportMinBytes    int64 = 256 << 10
-
-	BodyTimeout = requesterr.RequestBodyTimeout
-)
-
-// Policy controls progress-based deadlines while reading a request body.
-type Policy struct {
-	IdleTimeout time.Duration
-	Window      time.Duration
-	MinBytes    int64
-	Import      bool
-	Logger      *slog.Logger
-}
-
-func (p Policy) defaults() Policy {
-	idle, window, minBytes := DefaultIdleTimeout, DefaultWindow, DefaultMinBytes
-	if p.Import {
-		idle, window, minBytes = DefaultImportIdleTimeout, DefaultImportWindow, DefaultImportMinBytes
-	}
-	if p.IdleTimeout == 0 {
-		p.IdleTimeout = idle
-	}
-	if p.Window == 0 {
-		p.Window = window
-	}
-	if p.MinBytes == 0 {
-		p.MinBytes = minBytes
-	}
-	return p
-}
-
 func wrapUnsupported(err error) error {
 	if errors.Is(err, http.ErrNotSupported) {
 		return fmt.Errorf("%w: %w", requesterr.ErrBodyDeadlineUnsupported, http.ErrNotSupported)
@@ -58,13 +20,7 @@ func wrapUnsupported(err error) error {
 	return fmt.Errorf("set request body read deadline: %w", err)
 }
 
-func Unsupported(err error) bool {
-	return errors.Is(err, requesterr.ErrBodyDeadlineUnsupported)
-}
-
-const BodyDeadlineUnsupported = requesterr.BodyDeadlineUnsupported
-
-func logUnsupported(r *http.Request, p Policy, err error) {
+func logUnsupported(r *http.Request, p Options, err error) {
 	logger := p.Logger
 	if logger == nil {
 		logger = slog.Default()
@@ -72,7 +28,7 @@ func logUnsupported(r *http.Request, p Policy, err error) {
 	logger.ErrorContext(r.Context(), "fastygo: ResponseWriter does not support request body read deadlines; add Unwrap to ResponseWriter wrappers", "error", err)
 }
 
-func TimedOut(err error) bool { return errors.Is(err, requesterr.ErrRequestBodyTimeout) }
+func timedOut(err error) bool { return errors.Is(err, requesterr.ErrRequestBodyTimeout) }
 
 func timeoutError(cause error) error {
 	if cause == nil {
@@ -97,7 +53,7 @@ func isTimeout(err error) bool {
 type deadlineReader struct {
 	io.ReadCloser
 	rc        *http.ResponseController
-	p         Policy
+	p         Options
 	r         *http.Request
 	idleEnd   time.Time
 	windowEnd time.Time
@@ -108,15 +64,15 @@ type deadlineReader struct {
 	finished  bool
 }
 
-func unsupported(r *http.Request, p Policy, err error) error {
+func unsupported(r *http.Request, p Options, err error) error {
 	wrapped := wrapUnsupported(err)
-	if Unsupported(wrapped) {
+	if errors.Is(wrapped, requesterr.ErrBodyDeadlineUnsupported) {
 		logUnsupported(r, p, wrapped)
 	}
 	return wrapped
 }
 
-func newDeadlineReader(w http.ResponseWriter, r *http.Request, body io.ReadCloser, limit int64, p Policy) (*deadlineReader, error) {
+func newDeadlineReader(w http.ResponseWriter, r *http.Request, body io.ReadCloser, p Options) (*deadlineReader, error) {
 	now := time.Now()
 	d := &deadlineReader{
 		ReadCloser: body,

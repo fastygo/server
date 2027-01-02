@@ -8,3 +8,8 @@
 # ADR-0033 follow-up: progress-based request body read deadlines.
 # Client-visible behavior change only; no exported Go API changed incompatibly.
 # Request bodies that stall or fall below the minimum throughput return HTTP 408.
+
+# Removal of the request body read deadline fallback.
+# Client-visible behavior change: unsupported ResponseWriters receive HTTP 500
+# body_deadline_unsupported. httpapi.ConnContext was introduced after the baseline
+# and removed, so its removal is not an incompatible change against the baseline.

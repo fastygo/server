@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fastygo/server/internal/requestbody"
+	"github.com/fastygo/server/internal/limits"
 )
 
 const defaultSnapshotExports = 1
@@ -107,5 +107,5 @@ func (h *Handler) acquireImport() (func(), bool) {
 }
 
 func validateWait(d time.Duration) error {
-	return requestbody.Validate("SnapshotExportWait", int64(d))
+	return limits.Validate("SnapshotExportWait", int64(d))
 }

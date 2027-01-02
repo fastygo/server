@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fastygo/server/internal/requestbody"
+	"github.com/fastygo/server/pkg/requestbody"
 )
 
 type bareWriter struct{ http.ResponseWriter }
@@ -66,11 +66,12 @@ func TestDeadlineClearedBeforeLongResponse(t *testing.T) {
 		defer close(done)
 		recorder.ResponseWriter = w
 		var v any
-		err := requestbody.DecodeWithPolicy(unwrapWriter{recorder}, r, 1024, &v, false, requestbody.Policy{
+		err := requestbody.DecodeJSON(unwrapWriter{recorder}, r, requestbody.Options{
+			MaxBytes:    1024,
 			IdleTimeout: 100 * time.Millisecond,
 			Window:      100 * time.Millisecond,
 			MinBytes:    100,
-		})
+		}, &v)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -117,7 +118,7 @@ func TestDeadlineReadRenewsOnProgress(t *testing.T) {
 	body := io.NopCloser(strings.NewReader(fmt.Sprintf(`{"ok":true}%s`, strings.Repeat(" ", 3000))))
 	r := httptest.NewRequest(http.MethodPost, "/", body)
 	var v any
-	if err := requestbody.DecodeWithPolicy(w, r, 10000, &v, false, requestbody.Policy{}); err != nil {
+	if err := requestbody.DecodeJSON(w, r, requestbody.Options{MaxBytes: 10000}, &v); err != nil {
 		t.Fatal(err)
 	}
 	if len(w.deadlines) < 3 || !w.deadlines[len(w.deadlines)-1].IsZero() {

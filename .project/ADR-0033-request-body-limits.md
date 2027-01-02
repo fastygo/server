@@ -118,8 +118,16 @@ This repository does not wrap ResponseWriters for logging or status capture. Hos
 
 #### Unsupported read deadlines
 
+Hosts can call `requestbody.CheckDeadlineSupport(w)` to verify deadline support through their middleware.
+
 If `SetReadDeadline` returns `http.ErrNotSupported`, the decoder does not read the request body. It logs an error and returns HTTP 500 with `{"error":"body_deadline_unsupported"}` (`httpapi.ErrorCodeBodyDeadlineUnsupported`). MCP returns HTTP 500 with JSON-RPC internal error -32603 and `data.reason = "body_deadline_unsupported"`. An import slot is released by its existing deferred call. Hosts must add `Unwrap() http.ResponseWriter` to ResponseWriter middleware. `httptest.ResponseRecorder` does not support read deadlines; tests that call a handler directly can wrap it in a ResponseWriter that implements `SetReadDeadline(time.Time) error`, or use a real `httptest.Server`.
 
 **Client-visible breaking change:** request bodies that stall or arrive below the minimum throughput now fail with HTTP 408. Operators can increase the configured timeouts or lower the minimum byte counts.
 
 No incompatible exported Go API change is introduced: the new configuration fields and constants are additions.
+
+## Follow-up: public request body API
+
+The shared decoder is promoted from `internal/requestbody` to `pkg/requestbody`. A separate package keeps `pkg/httpapi` focused and allows both REST and MCP to use the same public functions; `pkg/httpapi` imports `pkg/mcp`, so MCP cannot use wrappers in `pkg/httpapi`. The public API consists of `Options` and its `Validate` method, four default constants, `DecodeJSON`, `Reader`, and `CheckDeadlineSupport`. `DecodeJSON` and raw or multipart uploads share one bounded reader. Errors use the existing `httpapi.WriteError` and `httpapi.ClassifyError` mapping. Generic configuration helpers moved to `internal/limits`. Snapshot imports explicitly pass their larger limits and longer timeouts through the same API.
+
+The new package is an additive exported API change. `requestbody.CheckDeadlineSupport` checks a ResponseWriter and its `Unwrap` chain without changing the connection deadline. There is no fallback when read deadlines are unsupported: decoding and raw reading fail with HTTP 500 `body_deadline_unsupported` before reading the body.

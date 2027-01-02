@@ -10,9 +10,10 @@ import (
 	"sort"
 	"time"
 
-	"github.com/fastygo/server/internal/requestbody"
+	"github.com/fastygo/server/internal/limits"
 	"github.com/fastygo/server/internal/requesterr"
 	"github.com/fastygo/server/pkg/domain"
+	"github.com/fastygo/server/pkg/requestbody"
 	"github.com/fastygo/server/pkg/service"
 )
 
@@ -39,7 +40,7 @@ const (
 )
 
 // DefaultMaxRequestBytes is the default MCP request body limit (1 MiB).
-const DefaultMaxRequestBytes int64 = requestbody.DefaultMaxRequestBytes
+const DefaultMaxRequestBytes int64 = requestbody.DefaultMaxBytes
 
 // Config configures MCP request limits.
 type Config struct {
@@ -61,10 +62,10 @@ type Config struct {
 // Validate checks the configured limits. A zero value selects the default.
 func (c Config) Validate() error {
 	return errors.Join(
-		requestbody.Validate("MaxRequestBytes", c.MaxRequestBytes),
-		requestbody.Validate("RequestBodyIdleTimeout", int64(c.RequestBodyIdleTimeout)),
-		requestbody.Validate("RequestBodyWindow", int64(c.RequestBodyWindow)),
-		requestbody.Validate("RequestBodyMinBytes", c.RequestBodyMinBytes),
+		limits.Validate("MaxRequestBytes", c.MaxRequestBytes),
+		limits.Validate("RequestBodyIdleTimeout", int64(c.RequestBodyIdleTimeout)),
+		limits.Validate("RequestBodyWindow", int64(c.RequestBodyWindow)),
+		limits.Validate("RequestBodyMinBytes", c.RequestBodyMinBytes),
 	)
 }
 
@@ -74,8 +75,8 @@ func WithConfig(cfg Config) Option {
 		if err := cfg.Validate(); err != nil {
 			return err
 		}
-		h.maxRequestBytes = requestbody.Limit(cfg.MaxRequestBytes, DefaultMaxRequestBytes)
-		h.bodyPolicy = requestbody.Policy{IdleTimeout: cfg.RequestBodyIdleTimeout, Window: cfg.RequestBodyWindow, MinBytes: cfg.RequestBodyMinBytes}
+		h.maxRequestBytes = limits.Limit(cfg.MaxRequestBytes, DefaultMaxRequestBytes)
+		h.bodyPolicy = requestbody.Options{IdleTimeout: cfg.RequestBodyIdleTimeout, Window: cfg.RequestBodyWindow, MinBytes: cfg.RequestBodyMinBytes}
 		return nil
 	}
 }
@@ -109,7 +110,7 @@ type Handler struct {
 	err             error
 	logger          *slog.Logger
 	maxRequestBytes int64
-	bodyPolicy      requestbody.Policy
+	bodyPolicy      requestbody.Options
 }
 
 // NewHandler creates an MCP handler. Options are applied in order.
@@ -180,27 +181,27 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var req rpcRequest
 	if err := h.decodeJSON(w, r, h.maxRequestBytes, &req); err != nil {
-		if requestbody.Unsupported(err) {
+		if errors.Is(err, requesterr.ErrBodyDeadlineUnsupported) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Connection", "close")
 			w.WriteHeader(http.StatusInternalServerError)
 			writeRPC(w, rpcResponse{JSONRPC: "2.0", Error: &rpcError{
 				Code:    -32603,
-				Message: requestbody.BodyDeadlineUnsupported,
-				Data:    map[string]string{"reason": requestbody.BodyDeadlineUnsupported},
+				Message: requesterr.BodyDeadlineUnsupported,
+				Data:    map[string]string{"reason": requesterr.BodyDeadlineUnsupported},
 				cause:   err,
 			}})
 			return
 		}
-		if requestbody.TimedOut(err) {
+		if errors.Is(err, requesterr.ErrRequestBodyTimeout) {
 			requesterr.Log(r.Context(), h.logger, "mcp", http.StatusRequestTimeout, err)
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Connection", "close")
 			w.WriteHeader(http.StatusRequestTimeout)
 			writeRPC(w, rpcResponse{JSONRPC: "2.0", Error: &rpcError{
 				Code:    CodeRequestBodyTimeout,
-				Message: requestbody.BodyTimeout,
-				Data:    map[string]string{"reason": requestbody.BodyTimeout},
+				Message: requesterr.RequestBodyTimeout,
+				Data:    map[string]string{"reason": requesterr.RequestBodyTimeout},
 				cause:   err,
 			}})
 			return
@@ -209,13 +210,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.writeContextError(w, r, nil, ctxErr)
 			return
 		}
-		if requestbody.TooLarge(err) {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusRequestEntityTooLarge)
 			writeRPC(w, rpcResponse{JSONRPC: "2.0", Error: &rpcError{
 				Code:    CodePayloadTooLarge,
-				Message: requestbody.PayloadTooLarge,
-				Data:    map[string]string{"reason": requestbody.PayloadTooLarge},
+				Message: requesterr.PayloadTooLarge,
+				Data:    map[string]string{"reason": requesterr.PayloadTooLarge},
 				cause:   err,
 			}})
 			return
@@ -492,5 +494,6 @@ func (h *Handler) writeAuthError(w http.ResponseWriter, r *http.Request, id any,
 func (h *Handler) decodeJSON(w http.ResponseWriter, r *http.Request, limit int64, v any) error {
 	policy := h.bodyPolicy
 	policy.Logger = h.logger
-	return requestbody.DecodeWithPolicy(w, r, limit, v, false, policy)
+	policy.MaxBytes = limit
+	return requestbody.DecodeJSON(w, r, policy, v)
 }

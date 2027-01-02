@@ -14,12 +14,12 @@ import (
 
 	"github.com/fastygo/server/internal/testutil"
 
-	"github.com/fastygo/server/internal/requestbody"
 	"github.com/fastygo/server/pkg/domain"
+	"github.com/fastygo/server/pkg/requestbody"
 )
 
 // bodyAccesses returns accesses to .Body fields. Every incoming request body
-// must be read through internal/requestbody.
+// must be read through pkg/requestbody.
 func bodyAccesses(name string, src any) ([]string, error) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, name, src, 0)
@@ -45,9 +45,9 @@ func TestRequestBodiesUseSharedDecoder(t *testing.T) {
 	root := filepath.Join("..", "..")
 	// These files access outgoing webhook responses or test recorder responses.
 	allowed := map[string]bool{
-		"internal/requestbody/requestbody.go": true,
-		"internal/tenanttest/tenanttest.go":   true,
-		"pkg/outbox/worker.go":                true,
+		"pkg/requestbody/requestbody.go":    true,
+		"internal/tenanttest/tenanttest.go": true,
+		"pkg/outbox/worker.go":              true,
 	}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -73,7 +73,7 @@ func TestRequestBodiesUseSharedDecoder(t *testing.T) {
 		}
 		checkJSON := strings.HasPrefix(rel, "pkg/httpapi/") || strings.HasPrefix(rel, "pkg/mcp/")
 		if checkJSON && (strings.Contains(string(src), "json.NewDecoder(")) {
-			t.Errorf("%s: use internal/requestbody instead of json.NewDecoder", rel)
+			t.Errorf("%s: use pkg/requestbody instead of json.NewDecoder", rel)
 		}
 		if allowed[rel] {
 			return nil
@@ -83,7 +83,7 @@ func TestRequestBodiesUseSharedDecoder(t *testing.T) {
 			return err
 		}
 		for _, access := range found {
-			t.Errorf("%s: read request bodies through internal/requestbody", access)
+			t.Errorf("%s: read request bodies through pkg/requestbody", access)
 		}
 		return nil
 	})
@@ -106,7 +106,7 @@ func TestDecodeMalformedBodyWrapsValidation(t *testing.T) {
 	for _, body := range []string{"", "{", "{} {}", "{} x"} {
 		var v any
 		req := httptest.NewRequest("POST", "/", strings.NewReader(body))
-		err := requestbody.Decode(testutil.WithDeadlines(httptest.NewRecorder()), req, requestbody.DefaultMaxRequestBytes, &v, false)
+		err := requestbody.DecodeJSON(testutil.WithDeadlines(httptest.NewRecorder()), req, requestbody.Options{}, &v)
 		if !errors.Is(err, domain.ErrValidation) {
 			t.Errorf("body %q: error %v, want domain.ErrValidation", body, err)
 		}
