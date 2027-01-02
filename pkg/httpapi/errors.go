@@ -20,6 +20,10 @@ const ErrorCodeGatewayTimeout = requesterr.GatewayTimeout
 // when a request body exceeds its limit.
 const ErrorCodePayloadTooLarge = requesterr.PayloadTooLarge
 
+// ErrorCodeRequestBodyTimeout is the stable JSON error value returned with HTTP 408
+// when a client sends its request body too slowly.
+const ErrorCodeRequestBodyTimeout = requesterr.RequestBodyTimeout
+
 // ErrorCodeSnapshotImportBusy is the stable JSON error value returned with HTTP 503
 // when all snapshot import slots are occupied.
 const ErrorCodeSnapshotImportBusy = "snapshot_import_busy"
@@ -64,6 +68,14 @@ func writeRequestError(w http.ResponseWriter, r *http.Request, logger *slog.Logg
 		return
 	case http.StatusRequestEntityTooLarge:
 		writeJSON(w, code, map[string]string{"error": ErrorCodePayloadTooLarge})
+		return
+	case http.StatusRequestTimeout:
+		if errors.Is(err, requesterr.ErrRequestBodyTimeout) {
+			w.Header().Set("Connection", "close")
+			writeJSON(w, code, map[string]string{"error": ErrorCodeRequestBodyTimeout})
+			return
+		}
+		writeJSON(w, code, map[string]string{"error": err.Error()})
 		return
 	case http.StatusGatewayTimeout:
 		writeJSON(w, code, map[string]string{"error": ErrorCodeGatewayTimeout})

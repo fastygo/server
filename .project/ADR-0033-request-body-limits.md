@@ -89,3 +89,39 @@ Operators should set the `GOMEMLIMIT` environment variable below the container m
 - Import slots are released by deferred calls when the import handler returns. When a client disconnects during an upload, the blocked body read fails and the handler returns. A deterministic test over a real HTTP connection verifies this for both Content-Length and chunked requests.
 
 **Client-visible breaking change:** a queued full snapshot export now fails after 5 seconds by default instead of waiting indefinitely. Operators can increase `SnapshotExportWait`.
+
+## Follow-up: progress-based request body read deadlines
+
+The standalone server previously set only `ReadHeaderTimeout`. A client could send a snapshot import slowly and hold the single import slot indefinitely. A server-wide `ReadTimeout` would reject legitimate large imports, so the shared decoder uses `http.NewResponseController(w).SetReadDeadline` instead. Fixed throughput windows are slightly longer than the corresponding idle timeouts, so both an idle stall and a continuous trickle are detected by their respective checks.
+
+The shared request body decoder sets a read deadline before reading the body and updates it as bytes arrive. It fails if no bytes arrive within the idle timeout, or if a complete fixed window receives fewer bytes than the configured minimum. The final partial window of a body that ends before the window expires does not need to meet the minimum. There is no fixed limit on the total duration of an upload that continues at an acceptable rate.
+
+| Request | Idle timeout | Minimum throughput per fixed window |
+| --- | --- | --- |
+| REST other than snapshot import, and MCP | 10 seconds | 128 KiB per 20 seconds |
+| Snapshot import (full and delta) | 30 seconds | 256 KiB per 40 seconds |
+
+| `httpapi.Config` field | Standalone flag | Default |
+| --- | --- | --- |
+| `RequestBodyIdleTimeout` | `-request-body-idle-timeout` | 10s |
+| `RequestBodyWindow` | `-request-body-window` | 20s |
+| `RequestBodyMinBytes` | `-request-body-min-bytes` | 131072 |
+| `SnapshotImportIdleTimeout` | `-snapshot-import-idle-timeout` | 30s |
+| `SnapshotImportWindow` | `-snapshot-import-window` | 40s |
+| `SnapshotImportMinBytes` | `-snapshot-import-min-bytes` | 262144 |
+
+A standalone MCP handler accepts `RequestBodyIdleTimeout`, `RequestBodyWindow`, and `RequestBodyMinBytes` in `mcp.Config`. Embedded MCP uses the `httpapi.Config` normal request settings. Zero selects the default. Negative values are rejected by `Config.Validate()`, consistent with the request body size limits; these checks cannot be disabled.
+
+The read deadline is cleared when the body has been read and before decoding returns, so processing the request or writing a long response is not limited by it. On a body timeout, the handler returns and an import slot is released by its existing deferred call. REST responds with HTTP 408 and `{"error":"request_body_timeout"}` (`httpapi.ErrorCodeRequestBodyTimeout`). MCP responds with HTTP 408 and JSON-RPC error `mcp.CodeRequestBodyTimeout` (-32048), with `data.reason = "request_body_timeout"`. The response sets `Connection: close`. If the client has already gone, the write fails and the connection closes. net/http cancels the request context when a read deadline expires; a body timeout is therefore classified as 408 before that cancellation is considered. If decoding stops before the end of the body for another reason, the connection is also closed so that the server does not drain the remaining body without a deadline.
+
+This repository does not wrap ResponseWriters for logging or status capture. Host wrappers must implement `Unwrap() http.ResponseWriter` so that `http.ResponseController` can reach the underlying writer.
+
+#### Unsupported read deadlines
+
+If `SetReadDeadline` returns `http.ErrNotSupported`, the decoder logs a warning once per process and starts a timer for an overall body deadline. The overall deadline is the larger of the idle timeout and the throughput window, plus the time needed to send the declared body size at the minimum rate. Chunked requests use the endpoint's maximum body size. When a read returns, the fallback also checks the idle and throughput rules. The timer is stopped when decoding finishes.
+
+On expiry, the fallback closes `r.Body` from the timer goroutine. On net/http, closing an HTTP/2 server request body interrupts a blocked read. Closing an HTTP/1 server request body does not: `Read` and `Close` share a mutex, and `Close` waits until the active read returns. For HTTP/1, the standalone server therefore records each connection through `http.Server.ConnContext = httpapi.ConnContext`. The fallback then sets that connection's read deadline to the past, which interrupts the read and still allows a 408 response. Hosts can use the same `ConnContext`. Behind an opaque wrapper without this connection context, an HTTP/1 read remains blocked until the client sends more data or disconnects; the fallback cannot guarantee release of the import slot in that case.
+
+**Client-visible breaking change:** request bodies that stall or arrive below the minimum throughput now fail with HTTP 408. Operators can increase the configured timeouts or lower the minimum byte counts.
+
+No incompatible exported Go API change is introduced: the new configuration fields and constants are additions.

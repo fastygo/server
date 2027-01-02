@@ -63,8 +63,9 @@ func invalid(err error) error {
 
 type trackedBody struct {
 	io.Reader
-	read   int64
-	maxErr *http.MaxBytesError
+	read    int64
+	maxErr  *http.MaxBytesError
+	timeout error
 }
 
 func (t *trackedBody) Read(p []byte) (int, error) {
@@ -74,6 +75,9 @@ func (t *trackedBody) Read(p []byte) (int, error) {
 	if errors.As(err, &maxErr) {
 		t.maxErr = maxErr
 	}
+	if TimedOut(err) {
+		t.timeout = err
+	}
 	return n, err
 }
 
@@ -82,6 +86,12 @@ func (t *trackedBody) Read(p []byte) (int, error) {
 // of encoding/json and are ignored. If optional is true, a completely empty
 // body leaves v unchanged.
 func Decode(w http.ResponseWriter, r *http.Request, limit int64, v any, optional bool) error {
+	return DecodeWithPolicy(w, r, limit, v, optional, Policy{})
+}
+
+// DecodeWithPolicy decodes a body using the given progress-based read deadlines.
+// Zero policy values select defaults.
+func DecodeWithPolicy(w http.ResponseWriter, r *http.Request, limit int64, v any, optional bool, p Policy) (result error) {
 	if limit <= 0 {
 		return fmt.Errorf("%w: invalid request body limit", domain.ErrValidation)
 	}
@@ -89,9 +99,39 @@ func Decode(w http.ResponseWriter, r *http.Request, limit int64, v any, optional
 	if body == nil {
 		body = http.NoBody
 	}
+	if body == http.NoBody {
+		return decode(w, body, limit, v, optional)
+	}
+	d, startErr := newDeadlineReader(w, r, body, limit, p)
+	if startErr != nil {
+		w.Header().Set("Connection", "close")
+		return startErr
+	}
+	defer func() {
+		finishErr := d.finish()
+		if d.fallback && TimedOut(d.checkFallback()) {
+			result = timeoutError(nil)
+		}
+		if result != nil && !d.eof {
+			// Do not drain an unread body without a deadline while writing
+			// the error response.
+			w.Header().Set("Connection", "close")
+		}
+		if result == nil && finishErr != nil {
+			w.Header().Set("Connection", "close")
+			result = finishErr
+		}
+	}()
+	return decode(w, d, limit, v, optional)
+}
+
+func decode(w http.ResponseWriter, body io.ReadCloser, limit int64, v any, optional bool) error {
 	t := &trackedBody{Reader: http.MaxBytesReader(w, body, limit)}
 	dec := json.NewDecoder(t)
 	err := dec.Decode(v)
+	if t.timeout != nil {
+		return t.timeout
+	}
 	if t.maxErr != nil {
 		return t.maxErr
 	}
@@ -105,6 +145,9 @@ func Decode(w http.ResponseWriter, r *http.Request, limit int64, v any, optional
 	// read error. Reading to the end checks both trailing data and the size limit.
 	var extra json.RawMessage
 	err = dec.Decode(&extra)
+	if t.timeout != nil {
+		return t.timeout
+	}
 	if t.maxErr != nil {
 		return t.maxErr
 	}

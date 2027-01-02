@@ -11,14 +11,25 @@ import (
 )
 
 const (
-	ClientClosed    = 499
-	GatewayTimeout  = "gateway_timeout"
-	PayloadTooLarge = "payload_too_large"
+	ClientClosed       = 499
+	GatewayTimeout     = "gateway_timeout"
+	PayloadTooLarge    = "payload_too_large"
+	RequestBodyTimeout = "request_body_timeout"
 )
+
+// ErrRequestBodyTimeout indicates that a client did not send its request body
+// within the idle timeout or at the minimum throughput.
+var ErrRequestBodyTimeout = errors.New(RequestBodyTimeout)
 
 func Classify(ctx context.Context, err error) int {
 	if err == nil {
 		return http.StatusOK
+	}
+	// net/http also cancels the request context when a body read deadline
+	// expires. The body timeout is still reported as HTTP 408 while the
+	// connection remains writable.
+	if errors.Is(err, ErrRequestBodyTimeout) {
+		return http.StatusRequestTimeout
 	}
 	var ctxErr error
 	if ctx != nil {
@@ -63,6 +74,8 @@ func Log(ctx context.Context, logger *slog.Logger, transport string, status int,
 	switch status {
 	case ClientClosed:
 		logger.DebugContext(ctx, "fastygo: client closed request", "transport", transport, "error", err)
+	case http.StatusRequestTimeout:
+		logger.InfoContext(ctx, "fastygo: request body timeout", "transport", transport, "error", err)
 	case http.StatusGatewayTimeout:
 		logger.InfoContext(ctx, "fastygo: request deadline exceeded", "transport", transport, "error", err)
 	case http.StatusInternalServerError:

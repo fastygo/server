@@ -44,8 +44,23 @@ func main() {
 	maxSnapshot := flag.Int64("max-snapshot-bytes", 0, "Maximum snapshot import size in bytes; zero uses 256 MiB")
 	imports := flag.Int("max-snapshot-imports", 1, "Concurrent full and delta snapshot imports; zero uses 1")
 	exportWait := flag.Duration("snapshot-export-wait", 0, "Maximum wait for a full snapshot export slot; zero uses 5s")
+	bodyIdle := flag.Duration("request-body-idle-timeout", 0, "Maximum gap while reading a REST or MCP request body; zero uses 10s")
+	bodyWindow := flag.Duration("request-body-window", 0, "Throughput window for REST and MCP request bodies; zero uses 20s")
+	bodyMin := flag.Int64("request-body-min-bytes", 0, "Minimum REST and MCP request body bytes per throughput window; zero uses 128 KiB")
+	importIdle := flag.Duration("snapshot-import-idle-timeout", 0, "Maximum gap while reading a snapshot import body; zero uses 30s")
+	importWindow := flag.Duration("snapshot-import-window", 0, "Throughput window for snapshot import bodies; zero uses 40s")
+	importMin := flag.Int64("snapshot-import-min-bytes", 0, "Minimum snapshot import body bytes per throughput window; zero uses 256 KiB")
 	flag.Parse()
+	bodyDeadlines := func(c *httpapi.Config) {
+		c.RequestBodyIdleTimeout = *bodyIdle
+		c.RequestBodyWindow = *bodyWindow
+		c.RequestBodyMinBytes = *bodyMin
+		c.SnapshotImportIdleTimeout = *importIdle
+		c.SnapshotImportWindow = *importWindow
+		c.SnapshotImportMinBytes = *importMin
+	}
 	limits := httpapi.Config{SnapshotExportWait: *exportWait, MaxSnapshotExports: *exports, MaxSnapshotImports: *imports, MaxRequestBytes: *maxRequest, MaxSnapshotBytes: *maxSnapshot}
+	bodyDeadlines(&limits)
 	if err := limits.Validate(); err != nil {
 		fmt.Fprintf(os.Stderr, "invalid server configuration: %v\n", err)
 		os.Exit(2)
@@ -73,6 +88,7 @@ func main() {
 	cfg.MaxSnapshotImports = *imports
 	cfg.MaxRequestBytes = *maxRequest
 	cfg.MaxSnapshotBytes = *maxSnapshot
+	bodyDeadlines(&cfg)
 	h, err := newHTTPHandler(svc, cfg)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "invalid server configuration: %v\n", err)
@@ -95,6 +111,7 @@ func main() {
 		Addr:              *listen,
 		Handler:           h,
 		ReadHeaderTimeout: 5 * time.Second,
+		ConnContext:       httpapi.ConnContext,
 	}
 
 	go func() {
