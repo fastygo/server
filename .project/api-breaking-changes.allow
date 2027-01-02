@@ -1,2 +1,6 @@
 # Explicitly allowed incompatible API changes.
 # Add one exact line per change, as reported by scripts/check-api.py.
+# ADR-0033 follow-up: constructors return errors.
+./pkg/httpapi.NewHandler: changed from func(*github.com/fastygo/server/pkg/service.CoreService, Config, ...Option) *Handler to func(*github.com/fastygo/server/pkg/service.CoreService, Config, ...Option) (*Handler, error)
+./pkg/mcp.NewHandler: changed from func(*github.com/fastygo/server/pkg/service.CoreService, func(r *net/http.Request) github.com/fastygo/server/pkg/domain.Principal, ...Option) *Handler to func(*github.com/fastygo/server/pkg/service.CoreService, func(r *net/http.Request) github.com/fastygo/server/pkg/domain.Principal, ...Option) (*Handler, error)
+./pkg/mount.Mount: changed from func(MuxRegistrar, *github.com/fastygo/server/pkg/service.CoreService, github.com/fastygo/server/pkg/httpapi.Config, ...github.com/fastygo/server/pkg/httpapi.Option) *github.com/fastygo/server/pkg/httpapi.Handler to func(MuxRegistrar, *github.com/fastygo/server/pkg/service.CoreService, github.com/fastygo/server/pkg/httpapi.Config, ...github.com/fastygo/server/pkg/httpapi.Option) (*github.com/fastygo/server/pkg/httpapi.Handler, error)

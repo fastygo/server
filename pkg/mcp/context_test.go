@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fastygo/server/internal/testutil"
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/mcp"
 	"github.com/fastygo/server/pkg/service"
@@ -48,7 +49,7 @@ func TestMCPRequestContextErrors(t *testing.T) {
 			st := memory.NewStore()
 			svc := service.NewCoreService(interruptedDatasets{Store: st, err: tc.err}, st, st, st, st)
 			logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-			h := mcp.NewHandler(svc, func(*http.Request) domain.Principal { return domain.OfflinePrincipal{} }, mcp.WithLogger(logger))
+			h := testutil.Must(mcp.NewHandler(svc, func(*http.Request) domain.Principal { return domain.OfflinePrincipal{} }, mcp.WithLogger(logger)))
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			if tc.before == context.Canceled {

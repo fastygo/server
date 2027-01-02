@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/fastygo/server/internal/testutil"
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/mcp"
 	"github.com/fastygo/server/pkg/ports"
@@ -162,7 +163,7 @@ func RunSharedCollections(t *testing.T, open func(*testing.T) ports.Store) {
 			must(err)
 
 			// MCP uses the same rules.
-			h := mcp.NewHandler(svc, func(*http.Request) domain.Principal { return pa })
+			h := testutil.Must(mcp.NewHandler(svc, func(*http.Request) domain.Principal { return pa }))
 			call := func(name string, args map[string]any) json.RawMessage {
 				t.Helper()
 				args["datasetId"] = ds

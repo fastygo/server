@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/fastygo/server/internal/testutil"
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/service"
 	"github.com/fastygo/server/pkg/store/memory"
@@ -34,7 +35,7 @@ func mcpNested(kind string, depth int) string {
 
 func TestMCPDepthLimit(t *testing.T) {
 	st := memory.NewStore()
-	h := NewHandler(service.NewCoreService(st, st, st, st, st), nil)
+	h := testutil.Must(NewHandler(service.NewCoreService(st, st, st, st, st), nil))
 	for _, kind := range []string{"arrays", "objects", "mixed"} {
 		for _, total := range []int{domain.MaxNestingDepth, domain.MaxNestingDepth + 1} {
 			body := "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":" + mcpNested(kind, total-1) + "}"

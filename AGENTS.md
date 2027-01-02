@@ -36,7 +36,9 @@ if err := mount.CheckMounts(ctx, svc); err != nil {
 	return err
 }
 svc.RequireMounts()
-mount.Mount(mux, svc, cfg)
+if _, err := mount.Mount(mux, svc, cfg); err != nil {
+	return err
+}
 ```
 
 `mount.Mount` alone only logs a warning. A dataset created after startup must be mounted with `mount.MountModules` before its module actions run.

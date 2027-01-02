@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/fastygo/server/internal/testutil"
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/mcp"
 	"github.com/fastygo/server/pkg/service"
@@ -45,7 +46,7 @@ func TestMCPPIIBoundaryAndTools(t *testing.T) {
 		t.Fatalf("create record: %v", err)
 	}
 
-	h := mcp.NewHandler(svc, nil)
+	h := testutil.Must(mcp.NewHandler(svc, nil))
 	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"records.list","arguments":{"datasetId":"site1","collection":"contacts"}}}`
 	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(body))
 	rec := httptest.NewRecorder()

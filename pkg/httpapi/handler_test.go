@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/fastygo/server/internal/testutil"
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/httpapi"
 	"github.com/fastygo/server/pkg/service"
@@ -17,11 +18,11 @@ import (
 func TestHTTPHandlerFrameworkIsolatedEndToEnd(t *testing.T) {
 	st := memory.NewStore()
 	svc := service.NewCoreService(st, st, st, st, st)
-	h := httpapi.NewHandler(svc, httpapi.Config{
+	h := testutil.Must(httpapi.NewHandler(svc, httpapi.Config{
 		BasePath:     "/api/v1",
 		BearerToken:  "secret-tok",
 		BearerGrants: []domain.Grant{{Dataset: domain.AllDatasets, Role: domain.RoleAdmin, PII: true}},
-	})
+	}))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/datasets", nil)
 	rec := httptest.NewRecorder()

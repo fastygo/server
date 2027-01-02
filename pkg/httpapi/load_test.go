@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fastygo/server/internal/testutil"
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/httpapi"
 	"github.com/fastygo/server/pkg/ports"
@@ -69,7 +70,7 @@ func TestLoadHTTP(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	srv := httptest.NewServer(httpapi.NewHandler(svc, httpapi.Config{BearerToken: "load", BearerGrants: grants}))
+	srv := httptest.NewServer(testutil.Must(httpapi.NewHandler(svc, httpapi.Config{BearerToken: "load", BearerGrants: grants})))
 	defer srv.Close()
 	client := srv.Client()
 	client.Transport.(*http.Transport).MaxIdleConnsPerHost = workers

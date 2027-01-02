@@ -20,6 +20,10 @@ const ErrorCodeGatewayTimeout = requesterr.GatewayTimeout
 // when a request body exceeds its limit.
 const ErrorCodePayloadTooLarge = requesterr.PayloadTooLarge
 
+// ErrorCodeSnapshotImportBusy is the stable JSON error value returned with HTTP 503
+// when all snapshot import slots are occupied.
+const ErrorCodeSnapshotImportBusy = "snapshot_import_busy"
+
 // ClassifyError maps a request error to an HTTP status. A canceled request takes
 // precedence over the underlying error. Domain errors keep their existing mapping.
 // It returns 200 when err is nil. ctx may be nil.

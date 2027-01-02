@@ -17,7 +17,7 @@ One process serves an entire installation. Previously the REST and MCP handlers 
 | `httpapi.Config.MaxRequestBytes`, `mcp.Config.MaxRequestBytes` | All REST request bodies except snapshot import, and MCP `POST /mcp` | 1 MiB (1,048,576 bytes) |
 | `httpapi.Config.MaxSnapshotBytes` | `POST {basePath}/datasets/{dataset}/snapshot`, used for full and delta sync imports | 256 MiB (268,435,456 bytes) |
 
-A zero value selects the default. Negative values are rejected, and the limits cannot be disabled. An HTTP handler with a negative limit answers every request with HTTP 500. A standalone MCP handler reports the error through `Handler.Err` and `NewHandlerWithTools`, and answers with a JSON-RPC internal error. The standalone binary accepts `-max-request-bytes` and `-max-snapshot-bytes` and exits before starting if either is negative.
+A zero value selects the default. Negative values are rejected, and the limits cannot be disabled. Construction now fails with an error; see the follow-up below. The standalone binary accepts `-max-request-bytes` and `-max-snapshot-bytes` and exits before starting if either is negative.
 
 The MCP handler embedded in `httpapi` uses the REST handler's `MaxRequestBytes`. A standalone MCP handler is configured with `mcp.WithConfig`.
 
@@ -45,3 +45,37 @@ The decoder does not enable `DisallowUnknownFields`, because none of these trans
 **Client-visible breaking changes:** request bodies are no longer unlimited. Clients sending more than 1 MiB to an ordinary endpoint must reduce the request or the operator must raise the limit. Clients importing a snapshot larger than 256 MiB need a higher `MaxSnapshotBytes`, delta snapshots, or a direct service call. Module actions no longer execute when their body is malformed. Requests containing trailing data after the first JSON value are rejected. MCP module tools reject malformed arguments. The exported Go API changes are additive.
 
 Limits apply per request. Concurrent requests can each use memory up to their limit, and decoded JSON uses more memory than its encoded size. Operators should choose limits according to available memory.
+
+## Follow-up: fail-fast construction, concurrent imports, and deployment memory
+
+### Construction
+
+`httpapi.Config.Validate()` and `mcp.Config.Validate()` validate configured limits and return an error wrapping `domain.ErrValidation`. `MaxRequestBytes`, `MaxSnapshotBytes`, and `MaxSnapshotImports` reject negative values. A negative `MaxSnapshotExports` still disables the export limit, as before.
+
+**Breaking Go API change:**
+
+```text
+httpapi.NewHandler(svc, cfg, opts...) (*httpapi.Handler, error)
+mcp.NewHandler(svc, principalFn, opts...) (*mcp.Handler, error)
+mount.Mount(mux, svc, cfg, opts...) (*httpapi.Handler, error)
+```
+
+These constructors return an error and no handler when construction fails, replacing the previous behavior of answering each request with HTTP 500. `mount.Mount` registers nothing on error. MCP handler construction errors, including tool collisions, are also returned directly. `httpapi.NewHandler` propagates an error from its embedded MCP handler.
+
+The existing constructors were changed instead of adding a parallel `NewHandlerE` or `New` API. The API is not frozen and there are no tags, so a single constructor for each transport avoids keeping two construction paths, one of which would still need to panic or defer errors. Migration: change `h := httpapi.NewHandler(...)` to `h, err := httpapi.NewHandler(...); if err != nil { return err }`, and do the same for MCP and `mount.Mount`. External callers of `mcp.NewHandler`, such as the test in `fastygo/crm`, must be updated.
+
+`mcp.NewHandlerWithTools` remains as a deprecated alias of `mcp.NewHandler`. `mcp.Handler.Err` remains for compatibility and returns nil for a successfully constructed handler.
+
+The standalone binary validates its limit flags before opening the store and exits with status 2, writing the reason to stderr.
+
+### Snapshot import concurrency
+
+`httpapi.Config.MaxSnapshotImports` limits concurrent imports through `POST {basePath}/datasets/{dataset}/snapshot`, for both full and delta snapshots. Zero uses 1; negative values are rejected so that imports always remain bounded. The standalone binary accepts `-max-snapshot-imports`.
+
+The limit is per handler instance and uses a separate semaphore from snapshot exports. When all slots are occupied, the handler rejects the request immediately, before reading its body, with HTTP 503, `Retry-After: 1`, and `{"error":"snapshot_import_busy"}` (`httpapi.ErrorCodeSnapshotImportBusy`). Saturated exports previously queued requests and had no rejection response, so imports define this new response.
+
+The slot is released with `defer` when the handler returns, including after completion, decoding or validation errors, cancellation, and panics.
+
+### Deployment memory
+
+Operators should set the `GOMEMLIMIT` environment variable below the container memory limit, leaving headroom for memory that the Go runtime does not track, for example about 80–90% of the container limit. Account for `MaxSnapshotBytes` multiplied by `MaxSnapshotImports`, because decoded snapshots use more memory than their encoded size. The server does not set `GOMEMLIMIT` itself.

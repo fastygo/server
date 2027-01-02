@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/fastygo/server/internal/testutil"
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/httpapi"
 	"github.com/fastygo/server/pkg/mcp"
@@ -70,8 +71,8 @@ func TestDefaultStaticAuthenticationResponses(t *testing.T) {
 			{ID: "invalid"},
 		},
 	}
-	def := httpapi.NewHandler(svc, cfg)
-	explicit := httpapi.NewHandler(svc, httpapi.Config{}, httpapi.WithAuthenticator(httpapi.StaticTokens(cfg)))
+	def := testutil.Must(httpapi.NewHandler(svc, cfg))
+	explicit := testutil.Must(httpapi.NewHandler(svc, httpapi.Config{}, httpapi.WithAuthenticator(httpapi.StaticTokens(cfg))))
 
 	unauth := "{\"error\":\"server: unauthorized\"}\n"
 	mcpUnauth := "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32001,\"message\":\"unauthorized\"}}\n"
@@ -149,7 +150,7 @@ func TestDefaultStaticAuthenticationResponses(t *testing.T) {
 		}
 	}
 
-	off := httpapi.NewHandler(svc, httpapi.Config{OfflineMode: true})
+	off := testutil.Must(httpapi.NewHandler(svc, httpapi.Config{OfflineMode: true}))
 	if got := authCall(off, "GET", itemsPath, "", ""); got.Code != 200 {
 		t.Fatalf("offline rest: %d %s", got.Code, got.Body)
 	}
@@ -200,7 +201,7 @@ func TestCustomAuthenticatorRestAndMCP(t *testing.T) {
 	f := &fakeAuthenticator{}
 	// A custom authenticator replaces both static tokens and offline mode.
 	cfg := httpapi.Config{OfflineMode: true, BearerToken: "legacy", BearerGrants: []domain.Grant{{Dataset: domain.AllDatasets, Role: domain.RoleAdmin}}}
-	h := httpapi.NewHandler(svc, cfg, httpapi.WithAuthenticator(f))
+	h := testutil.Must(httpapi.NewHandler(svc, cfg, httpapi.WithAuthenticator(f)))
 
 	f.calls.Store(0)
 	if got := authCall(h, "GET", itemsPath, "Custom alpha", ""); got.Code != 200 {
@@ -241,13 +242,13 @@ func TestCustomAuthenticatorRestAndMCP(t *testing.T) {
 		return domain.NewTokenPrincipal("adapter", domain.CapRecordsRead), nil
 	})
 	mux := http.NewServeMux()
-	mount.Mount(mux, svc, httpapi.Config{}, httpapi.WithAuthenticator(adapter))
+	testutil.Must(mount.Mount(mux, svc, httpapi.Config{}, httpapi.WithAuthenticator(adapter)))
 	if got := authCall(mux, "GET", itemsPath+"/record-beta", "", ""); got.Code != 200 || !strings.Contains(got.Body.String(), "record-beta") {
 		t.Fatalf("mounted adapter: %d %s", got.Code, got.Body)
 	}
 
-	standalone := mcp.NewHandler(svc, httpapi.PrincipalFunc(f))
-	withOption := mcp.NewHandler(svc, nil, mcp.WithAuthenticator(f))
+	standalone := testutil.Must(mcp.NewHandler(svc, httpapi.PrincipalFunc(f)))
+	withOption := testutil.Must(mcp.NewHandler(svc, nil, mcp.WithAuthenticator(f)))
 	for _, m := range []http.Handler{standalone, withOption} {
 		if got := authCall(m, "POST", "/mcp", "Custom alpha", mcpListItems); got.Code != 200 || !strings.Contains(got.Body.String(), "record-alpha") {
 			t.Fatalf("standalone mcp: %d %s", got.Code, got.Body)
@@ -262,9 +263,9 @@ func TestCustomAuthenticatorRestAndMCP(t *testing.T) {
 	}
 
 	nilHandlers := []http.Handler{
-		httpapi.NewHandler(svc, cfg, httpapi.WithAuthenticator(nil)),
-		httpapi.NewHandler(svc, cfg, httpapi.WithAuthenticator((*fakeAuthenticator)(nil))),
-		httpapi.NewHandler(svc, cfg, httpapi.WithAuthenticator(httpapi.AuthenticatorFunc(nil))),
+		testutil.Must(httpapi.NewHandler(svc, cfg, httpapi.WithAuthenticator(nil))),
+		testutil.Must(httpapi.NewHandler(svc, cfg, httpapi.WithAuthenticator((*fakeAuthenticator)(nil)))),
+		testutil.Must(httpapi.NewHandler(svc, cfg, httpapi.WithAuthenticator(httpapi.AuthenticatorFunc(nil)))),
 	}
 	for _, n := range nilHandlers {
 		if got := authCall(n, "GET", itemsPath, "Bearer legacy", ""); got.Code != 401 {
@@ -279,8 +280,8 @@ func TestCustomAuthenticatorRestAndMCP(t *testing.T) {
 func TestAuthenticatorErrorMapping(t *testing.T) {
 	svc := authService(t)
 	f := &fakeAuthenticator{}
-	h := httpapi.NewHandler(svc, httpapi.Config{}, httpapi.WithAuthenticator(f))
-	standalone := mcp.NewHandler(svc, nil, mcp.WithAuthenticator(f))
+	h := testutil.Must(httpapi.NewHandler(svc, httpapi.Config{}, httpapi.WithAuthenticator(f)))
+	standalone := testutil.Must(mcp.NewHandler(svc, nil, mcp.WithAuthenticator(f)))
 
 	for _, c := range []struct {
 		header string
@@ -332,8 +333,8 @@ func TestAuthenticatorErrorMapping(t *testing.T) {
 func TestAuthenticatorTenantPrincipalIsolation(t *testing.T) {
 	svc := authService(t)
 	f := &fakeAuthenticator{}
-	h := httpapi.NewHandler(svc, httpapi.Config{}, httpapi.WithAuthenticator(f))
-	standalone := mcp.NewHandler(svc, httpapi.PrincipalFunc(f))
+	h := testutil.Must(httpapi.NewHandler(svc, httpapi.Config{}, httpapi.WithAuthenticator(f)))
+	standalone := testutil.Must(mcp.NewHandler(svc, httpapi.PrincipalFunc(f)))
 
 	check := func(hdr, own, other string) {
 		t.Helper()

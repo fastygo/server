@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/fastygo/server/internal/testutil"
 	"github.com/fastygo/server/pkg/httpapi"
 	"github.com/fastygo/server/pkg/service"
 	"github.com/fastygo/server/pkg/store/memory"
@@ -14,11 +15,11 @@ import (
 func TestAuditOnlineModeFailsClosedWithoutBearerToken(t *testing.T) {
 	st := memory.NewStore()
 	svc := service.NewCoreService(st, st, st, st, st)
-	h := httpapi.NewHandler(svc, httpapi.Config{
+	h := testutil.Must(httpapi.NewHandler(svc, httpapi.Config{
 		BasePath:    "/api/v1",
 		OfflineMode: false,
 		BearerToken: "",
-	})
+	}))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/datasets", nil)
 	rec := httptest.NewRecorder()

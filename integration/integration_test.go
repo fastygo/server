@@ -15,6 +15,7 @@ import (
 	"github.com/fastygo/cms/pkg/presets/site"
 	"github.com/fastygo/crm/pkg/crm"
 	"github.com/fastygo/crm/pkg/presets/sales"
+	"github.com/fastygo/server/internal/testutil"
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/httpapi"
 	"github.com/fastygo/server/pkg/mount"
@@ -74,10 +75,10 @@ func TestCMSAndCRMOnOneServer(t *testing.T) {
 	}
 
 	mux := http.NewServeMux()
-	mount.Mount(mux, svc, httpapi.Config{Credentials: []httpapi.Credential{
+	testutil.Must(mount.Mount(mux, svc, httpapi.Config{Credentials: []httpapi.Credential{
 		{Token: "editor", ID: "editor", Grants: []domain.Grant{{Dataset: "site", Role: domain.RoleWrite}}},
 		{Token: "seller", ID: "seller", Grants: []domain.Grant{{Dataset: "sales", Role: domain.RoleWrite}}},
-	}})
+	}}))
 	call := func(token, method, path, body string, want int) []byte {
 		t.Helper()
 		req := httptest.NewRequest(method, "/api/v1/datasets/"+path, strings.NewReader(body))

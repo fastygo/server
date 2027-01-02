@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/fastygo/server/internal/testutil"
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/httpapi"
 	"github.com/fastygo/server/pkg/ports"
@@ -29,8 +30,8 @@ func TestSyncConflictEndpoints(t *testing.T) {
 	snap, _ := svc.ExportSnapshot(ctx, p, "a", 0)
 	snap.Collections["notes"][0].Data = map[string]any{"title": "remote"}
 	body, _ := json.Marshal(snap)
-	h := httpapi.NewHandler(svc, httpapi.Config{BearerToken: "r", BearerGrants: []domain.Grant{{Dataset: "a", Role: domain.RoleRead}},
-		Credentials: []httpapi.Credential{{Token: "adm", ID: "adm", Grants: []domain.Grant{{Dataset: "a", Role: domain.RoleAdmin}}}}})
+	h := testutil.Must(httpapi.NewHandler(svc, httpapi.Config{BearerToken: "r", BearerGrants: []domain.Grant{{Dataset: "a", Role: domain.RoleRead}},
+		Credentials: []httpapi.Credential{{Token: "adm", ID: "adm", Grants: []domain.Grant{{Dataset: "a", Role: domain.RoleAdmin}}}}}))
 	if got := call(h, "POST", "/api/v1/datasets/a/snapshot", "adm", string(body)); got.Code != 409 || !strings.Contains(got.Body.String(), "remote") {
 		t.Fatalf("apply: %d %s", got.Code, got.Body)
 	}

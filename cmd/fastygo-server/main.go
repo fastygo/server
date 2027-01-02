@@ -42,9 +42,12 @@ func main() {
 	exports := flag.Int("max-snapshot-exports", 1, "Concurrent full snapshot exports; negative disables the limit")
 	maxRequest := flag.Int64("max-request-bytes", 0, "Maximum REST and MCP request body size in bytes; zero uses 1 MiB")
 	maxSnapshot := flag.Int64("max-snapshot-bytes", 0, "Maximum snapshot import size in bytes; zero uses 256 MiB")
+	imports := flag.Int("max-snapshot-imports", 1, "Concurrent full and delta snapshot imports; zero uses 1")
 	flag.Parse()
-	if *maxRequest < 0 || *maxSnapshot < 0 {
-		log.Fatal("max-request-bytes and max-snapshot-bytes must not be negative")
+	limits := httpapi.Config{MaxSnapshotExports: *exports, MaxSnapshotImports: *imports, MaxRequestBytes: *maxRequest, MaxSnapshotBytes: *maxSnapshot}
+	if err := limits.Validate(); err != nil {
+		fmt.Fprintf(os.Stderr, "invalid server configuration: %v\n", err)
+		os.Exit(2)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -65,9 +68,14 @@ func main() {
 		log.Fatalf("auth config: %v", err)
 	}
 	cfg.MaxSnapshotExports = *exports
+	cfg.MaxSnapshotImports = *imports
 	cfg.MaxRequestBytes = *maxRequest
 	cfg.MaxSnapshotBytes = *maxSnapshot
-	h := httpapi.NewHandler(svc, cfg)
+	h, err := newHTTPHandler(svc, cfg)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "invalid server configuration: %v\n", err)
+		os.Exit(2)
+	}
 
 	workerDone := make(chan struct{})
 	worker, err := newWorker(st, *webhook, *topics, os.Getenv("FASTYGO_SERVER_WEBHOOK_SECRET"))
@@ -99,6 +107,13 @@ func main() {
 	defer cancel()
 	_ = srv.Shutdown(shutdownCtx)
 	<-workerDone
+}
+
+func newHTTPHandler(svc *service.CoreService, cfg httpapi.Config) (*httpapi.Handler, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	return httpapi.NewHandler(svc, cfg)
 }
 
 func newWorker(q ports.JobQueue, url, topics, secret string) (*outbox.Worker, error) {

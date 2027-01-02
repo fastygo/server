@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/fastygo/server/internal/testutil"
 	"github.com/fastygo/server/pkg/service"
 	"github.com/fastygo/server/pkg/store/memory"
 )
@@ -13,15 +14,15 @@ import (
 func TestSnapshotExportLimit(t *testing.T) {
 	st := memory.NewStore()
 	svc := service.NewCoreService(st, st, st, st, st)
-	if h := NewHandler(svc, Config{}); cap(h.exports) != defaultSnapshotExports {
+	if h := testutil.Must(NewHandler(svc, Config{})); cap(h.exports) != defaultSnapshotExports {
 		t.Fatal("default limit")
 	}
-	if release, ok := NewHandler(svc, Config{MaxSnapshotExports: -1}).acquireExport(context.Background()); !ok {
+	if release, ok := testutil.Must(NewHandler(svc, Config{MaxSnapshotExports: -1})).acquireExport(context.Background()); !ok {
 		t.Fatal("disabled limit")
 	} else {
 		release()
 	}
-	h := NewHandler(svc, Config{OfflineMode: true, MaxSnapshotExports: 1})
+	h := testutil.Must(NewHandler(svc, Config{OfflineMode: true, MaxSnapshotExports: 1}))
 	release, ok := h.acquireExport(context.Background())
 	if !ok {
 		t.Fatal("first slot")

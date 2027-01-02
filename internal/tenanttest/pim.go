@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/fastygo/server/internal/testutil"
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/mcp"
 	"github.com/fastygo/server/pkg/ports"
@@ -90,7 +91,7 @@ func RunPIMKeys(t *testing.T, open func(*testing.T) ports.Store) {
 		t.Fatalf("bad attribute: %v", err)
 	}
 
-	h := mcp.NewHandler(svc, func(*http.Request) domain.Principal { return admin })
+	h := testutil.Must(mcp.NewHandler(svc, func(*http.Request) domain.Principal { return admin }))
 	body := "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"records.create\",\"arguments\":{\"datasetId\":\"pim\",\"collection\":\"products\",\"id\":\"p7\",\"data\":{\"tenantId\":\"01ARZ3NDEKTSV4RRFFQ69G5FAV\",\"sku\":\"A-5\",\"title\":\"Shirt\",\"family\":\"apparel\",\"attributes\":{\"color\":\"red\"}}}}}"
 	out := rpc(t, h, body)
 	if !strings.Contains(out, "missing attribute") {

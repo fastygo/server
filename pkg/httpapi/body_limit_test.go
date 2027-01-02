@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/fastygo/server/internal/testutil"
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/httpapi"
 	"github.com/fastygo/server/pkg/mcp"
@@ -59,7 +59,7 @@ func newBodyFixture(t *testing.T, cfg httpapi.Config) *bodyFixture {
 		t.Fatal(err)
 	}
 	cfg.OfflineMode = true
-	f.h = httpapi.NewHandler(f.svc, cfg)
+	f.h = testutil.Must(httpapi.NewHandler(f.svc, cfg))
 	return f
 }
 
@@ -133,7 +133,7 @@ func padBody(body string, size int) string {
 
 func TestDefaultRequestBodyLimits(t *testing.T) {
 	f := newBodyFixture(t, httpapi.Config{})
-	standalone := mcp.NewHandler(f.svc, nil)
+	standalone := testutil.Must(mcp.NewHandler(f.svc, nil))
 	const path = "/api/v1/datasets/app/actions/demo.ping"
 	limit := int(httpapi.DefaultMaxRequestBytes)
 
@@ -169,38 +169,15 @@ func TestConfiguredRequestBodyLimits(t *testing.T) {
 	requireMCPTooLarge(t, bodyDo(f.h, http.MethodPost, "/mcp", strings.NewReader(padBody(bodyRPC, 65))))
 
 	st := memory.NewStore()
-	standalone := mcp.NewHandler(service.NewCoreService(st, st, st, st, st), nil, mcp.WithConfig(mcp.Config{MaxRequestBytes: 64}))
+	standalone := testutil.Must(mcp.NewHandler(service.NewCoreService(st, st, st, st, st), nil, mcp.WithConfig(mcp.Config{MaxRequestBytes: 64})))
 	requireMCPTooLarge(t, bodyDo(standalone, http.MethodPost, "/mcp", strings.NewReader(padBody(bodyRPC, 65))))
 
 	auth := httpapi.AuthenticatorFunc(func(*http.Request) (domain.Principal, error) { return domain.OfflinePrincipal{}, nil })
-	custom := httpapi.NewHandler(f.svc, httpapi.Config{MaxRequestBytes: 64}, httpapi.WithAuthenticator(auth))
+	custom := testutil.Must(httpapi.NewHandler(f.svc, httpapi.Config{MaxRequestBytes: 64}, httpapi.WithAuthenticator(auth)))
 	requireMCPTooLarge(t, bodyDo(custom, http.MethodPost, "/mcp", strings.NewReader(padBody(bodyRPC, 65))))
 
 	if len(f.inputs) != 0 {
 		t.Fatal("oversized request executed an action")
-	}
-}
-
-func TestNegativeRequestBodyLimitsRejected(t *testing.T) {
-	quiet := slog.New(slog.DiscardHandler)
-	for _, cfg := range []httpapi.Config{{MaxRequestBytes: -1}, {MaxSnapshotBytes: -1}} {
-		f := newBodyFixture(t, cfg)
-		cfg.OfflineMode = true
-		h := httpapi.NewHandler(f.svc, cfg, httpapi.WithLogger(quiet))
-		rec := bodyDo(h, http.MethodPost, "/api/v1/datasets/app/actions/demo.ping", strings.NewReader("{}"))
-		if rec.Code != http.StatusInternalServerError || len(f.inputs) != 0 {
-			t.Fatalf("negative limit %+v: %d %s", cfg, rec.Code, rec.Body.String())
-		}
-	}
-	st := memory.NewStore()
-	svc := service.NewCoreService(st, st, st, st, st)
-	if _, err := mcp.NewHandlerWithTools(svc, nil, mcp.WithConfig(mcp.Config{MaxRequestBytes: -1})); err == nil {
-		t.Fatal("negative MCP limit accepted")
-	}
-	h := mcp.NewHandler(svc, nil, mcp.WithConfig(mcp.Config{MaxRequestBytes: -1}), mcp.WithLogger(quiet))
-	rec := bodyDo(h, http.MethodPost, "/mcp", strings.NewReader(bodyRPC))
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("negative MCP limit: %d %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -232,7 +209,7 @@ func TestSnapshotImportUsesSeparateLimit(t *testing.T) {
 
 	requireTooLarge(t, bodyDo(target.h, http.MethodPost, "/api/v1/datasets/app/collections/notes/records", strings.NewReader(snapshot)))
 
-	limited := httpapi.NewHandler(target.svc, httpapi.Config{OfflineMode: true, MaxSnapshotBytes: int64(len(snapshot) - 1)})
+	limited := testutil.Must(httpapi.NewHandler(target.svc, httpapi.Config{OfflineMode: true, MaxSnapshotBytes: int64(len(snapshot) - 1)}))
 	requireTooLarge(t, bodyDo(limited, http.MethodPost, "/api/v1/datasets/app/snapshot", strings.NewReader(snapshot)))
 }
 
@@ -342,7 +319,7 @@ func TestStreamedRequestBodyStopsAtLimit(t *testing.T) {
 		t.Fatalf("requests allocated %d bytes", allocated)
 	}
 
-	limited := httpapi.NewHandler(f.svc, httpapi.Config{OfflineMode: true, MaxSnapshotBytes: 4096})
+	limited := testutil.Must(httpapi.NewHandler(f.svc, httpapi.Config{OfflineMode: true, MaxSnapshotBytes: 4096}))
 	body = newGeneratedBody(`{"x":"`, size)
 	requireTooLarge(t, bodyDo(limited, http.MethodPost, "/api/v1/datasets/app/snapshot", body))
 	if body.read > 4097 {

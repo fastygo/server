@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/fastygo/server/internal/testutil"
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/httpapi"
 	"github.com/fastygo/server/pkg/service"
@@ -38,7 +39,7 @@ func TestOnlineDatasetRBACOverRESTAndMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := httpapi.NewHandler(svc, httpapi.Config{BearerToken: "bare", Credentials: append(creds, httpapi.Credential{ID: "invalid"})})
+	h := testutil.Must(httpapi.NewHandler(svc, httpapi.Config{BearerToken: "bare", Credentials: append(creds, httpapi.Credential{ID: "invalid"})}))
 
 	cases := []struct {
 		method, path, token, body string

@@ -81,11 +81,19 @@ Hosts can use `httpapi.ClassifyError(ctx, err)` to obtain the status and `httpap
 | `mcp.Config.MaxRequestBytes` | Standalone MCP handler, set with `mcp.WithConfig` | 1 MiB |
 | `httpapi.Config.MaxSnapshotBytes` | `POST /api/v1/datasets/{dataset}/snapshot` (full and delta sync imports) | 256 MiB |
 
-Zero selects the default. Negative values are rejected: the handler fails closed with HTTP 500, and a standalone MCP handler also reports the error through `Handler.Err`. There is no unlimited setting. The standalone binary accepts `-max-request-bytes` and `-max-snapshot-bytes`.
+Zero selects the default. Negative values are rejected by `Config.Validate()`. `httpapi.NewHandler`, `mcp.NewHandler`, and `mount.Mount` return the handler and an error, and return no handler for invalid configuration. There is no unlimited setting. The standalone binary accepts `-max-request-bytes` and `-max-snapshot-bytes`.
 
 An oversized REST body returns HTTP 413 with `{"error":"payload_too_large"}` (`httpapi.ErrorCodePayloadTooLarge`), detected through `*http.MaxBytesError`. An oversized MCP body returns HTTP 413 with JSON-RPC error `mcp.CodePayloadTooLarge` (-32013) and `data.reason = "payload_too_large"`.
 
 A malformed REST body returns `domain.ErrValidation` and HTTP 400; a malformed MCP body returns JSON-RPC parse error -32700. The action endpoint `POST /api/v1/datasets/{dataset}/actions/{action}` is the only one that accepts a completely empty body. Each body must contain one JSON value; trailing whitespace is allowed, and any other trailing data is rejected. Unknown fields are still ignored at the transport decoding layer. See [ADR-0033](./.project/ADR-0033-request-body-limits.md).
+
+### Snapshot import concurrency
+
+`httpapi.Config.MaxSnapshotImports` (standalone flag `-max-snapshot-imports`) limits concurrent full and delta snapshot imports per handler. Zero uses 1; negative values are rejected at construction. When all slots are occupied, another import is rejected immediately, before reading its body, with HTTP 503, `Retry-After: 1`, and `{"error":"snapshot_import_busy"}` (`httpapi.ErrorCodeSnapshotImportBusy`). The slot is released when the request finishes, including on errors, cancellation, and panics.
+
+### Deployment memory
+
+Operators should set `GOMEMLIMIT` below the container memory limit, leaving headroom for memory not tracked by the Go runtime (for example, 80–90% of the container limit). Allow enough memory for the configured snapshot size and concurrency. The server does not set `GOMEMLIMIT` itself.
 
 ## Architecture decisions
 
@@ -153,9 +161,15 @@ a := httpapi.AuthenticatorFunc(func(r *http.Request) (domain.Principal, error) {
     // Validate the request and return a principal, optionally wrapped with domain.WithTenant.
     return nil, domain.ErrUnauthenticated
 })
-h := httpapi.NewHandler(svc, cfg, httpapi.WithAuthenticator(a))
+h, err := httpapi.NewHandler(svc, cfg, httpapi.WithAuthenticator(a))
+if err != nil {
+    return err
+}
 // mount.Mount(mux, svc, cfg, httpapi.WithAuthenticator(a)) accepts the same option.
-standaloneMCP := mcp.NewHandler(svc, httpapi.PrincipalFunc(a))
+standaloneMCP, err := mcp.NewHandler(svc, httpapi.PrincipalFunc(a))
+if err != nil {
+    return err
+}
 ```
 
 Without this option, `httpapi.StaticTokens(cfg)` provides the existing static bearer-token behavior, including the standalone binary. No credentials (`domain.ErrUnauthenticated`) and invalid credentials (`domain.ErrInvalidCredentials`) return 401; an authenticated but forbidden caller (`domain.ErrForbidden`) returns 403. Authentication error responses do not reveal which check failed. The `fastygo/auth` guard will implement `httpapi.Authenticator`; the server does not depend on `fastygo/auth` or `go.laravel.com`. See [ADR-0026](./.project/ADR-0026-authentication-port.md).

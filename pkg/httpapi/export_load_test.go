@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fastygo/server/internal/testutil"
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/httpapi"
 	"github.com/fastygo/server/pkg/ports"
@@ -62,7 +63,7 @@ func TestLoadSnapshotExports(t *testing.T) {
 		name            string
 		limit, exporter int
 	}{{"no exports", -1, 0}, {"unlimited", -1, 8}, {"limit 2", 2, 8}, {"limit 1", 1, 8}} {
-		srv := httptest.NewServer(httpapi.NewHandler(svc, httpapi.Config{OfflineMode: true, MaxSnapshotExports: c.limit}))
+		srv := httptest.NewServer(testutil.Must(httpapi.NewHandler(svc, httpapi.Config{OfflineMode: true, MaxSnapshotExports: c.limit})))
 		client := srv.Client()
 		client.Transport.(*http.Transport).MaxIdleConnsPerHost = 16
 		get := func(path string) {

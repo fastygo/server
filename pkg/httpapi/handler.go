@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/fastygo/server/internal/requestbody"
-	"github.com/fastygo/server/internal/requesterr"
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/mcp"
 	"github.com/fastygo/server/pkg/service"
@@ -24,14 +23,28 @@ type Config struct {
 	OfflineMode  bool
 	// MaxSnapshotExports bounds concurrent full snapshot exports; zero uses 1 and a negative value disables the limit.
 	MaxSnapshotExports int
+	// MaxSnapshotImports bounds concurrent full and delta snapshot imports.
+	// Zero uses 1. Negative values are rejected.
+	MaxSnapshotImports int
 	// MaxRequestBytes limits REST request bodies and the embedded MCP handler.
-	// Zero uses DefaultMaxRequestBytes (1 MiB). Negative values are rejected:
-	// the handler answers every request with HTTP 500. Limits cannot be disabled.
+	// Zero uses DefaultMaxRequestBytes (1 MiB). Negative values make NewHandler
+	// return an error. Limits cannot be disabled.
 	MaxRequestBytes int64
 	// MaxSnapshotBytes limits snapshot imports, including delta sync snapshots.
-	// Zero uses DefaultMaxSnapshotBytes (256 MiB). Negative values are rejected
-	// in the same way as for MaxRequestBytes.
+	// Zero uses DefaultMaxSnapshotBytes (256 MiB). Negative values make NewHandler
+	// return an error.
 	MaxSnapshotBytes int64
+}
+
+// Validate checks the configured limits. Zero values select defaults.
+// A negative MaxSnapshotExports disables the export limit; all other negative
+// limits are rejected with domain.ErrValidation.
+func (c Config) Validate() error {
+	return errors.Join(
+		requestbody.Validate("MaxRequestBytes", c.MaxRequestBytes),
+		requestbody.Validate("MaxSnapshotBytes", c.MaxSnapshotBytes),
+		requestbody.Validate("MaxSnapshotImports", int64(c.MaxSnapshotImports)),
+	)
 }
 
 // Defaults for Config.MaxRequestBytes and Config.MaxSnapshotBytes.
@@ -50,31 +63,30 @@ type Handler struct {
 	mcp        *mcp.Handler
 	mux        *http.ServeMux
 
-	exports   chan struct{}
-	logger    *slog.Logger
-	configErr error
+	exports chan struct{}
+	imports chan struct{}
+	logger  *slog.Logger
 }
 
 // NewHandler creates the REST and MCP transport. Without options it uses StaticTokens(cfg).
-func NewHandler(svc *service.CoreService, cfg Config, opts ...Option) *Handler {
+// It returns an error if cfg is invalid or the embedded MCP handler cannot be created.
+func NewHandler(svc *service.CoreService, cfg Config, opts ...Option) (*Handler, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
 	if strings.TrimSpace(cfg.BasePath) == "" {
 		cfg.BasePath = "/api/v1"
 	}
 	cfg.BasePath = strings.TrimRight(cfg.BasePath, "/")
-	configErr := errors.Join(
-		requestbody.Validate("MaxRequestBytes", cfg.MaxRequestBytes),
-		requestbody.Validate("MaxSnapshotBytes", cfg.MaxSnapshotBytes),
-	)
 	cfg.MaxRequestBytes = requestbody.Limit(cfg.MaxRequestBytes, DefaultMaxRequestBytes)
 	cfg.MaxSnapshotBytes = requestbody.Limit(cfg.MaxSnapshotBytes, DefaultMaxSnapshotBytes)
 	static := StaticTokens(cfg)
 	h := &Handler{
-		svc:       svc,
-		cfg:       cfg,
-		auth:      static,
-		mcpAuth:   static.MCP(),
-		mux:       http.NewServeMux(),
-		configErr: configErr,
+		svc:     svc,
+		cfg:     cfg,
+		auth:    static,
+		mcpAuth: static.MCP(),
+		mux:     http.NewServeMux(),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -82,21 +94,21 @@ func NewHandler(svc *service.CoreService, cfg Config, opts ...Option) *Handler {
 		}
 	}
 	h.exports = exportSlots(cfg.MaxSnapshotExports)
+	h.imports = exportSlots(cfg.MaxSnapshotImports)
+	var err error
 	if h.customAuth {
-		h.mcp = mcp.NewHandler(svc, nil, mcp.WithAuthenticator(h.mcpAuth), mcp.WithLogger(h.logger), mcp.WithConfig(mcp.Config{MaxRequestBytes: cfg.MaxRequestBytes}))
+		h.mcp, err = mcp.NewHandler(svc, nil, mcp.WithAuthenticator(h.mcpAuth), mcp.WithLogger(h.logger), mcp.WithConfig(mcp.Config{MaxRequestBytes: cfg.MaxRequestBytes}))
 	} else {
-		h.mcp = mcp.NewHandler(svc, PrincipalFunc(h.mcpAuth), mcp.WithLogger(h.logger), mcp.WithConfig(mcp.Config{MaxRequestBytes: cfg.MaxRequestBytes}))
+		h.mcp, err = mcp.NewHandler(svc, PrincipalFunc(h.mcpAuth), mcp.WithLogger(h.logger), mcp.WithConfig(mcp.Config{MaxRequestBytes: cfg.MaxRequestBytes}))
+	}
+	if err != nil {
+		return nil, err
 	}
 	h.registerRoutes()
-	return h
+	return h, nil
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if h.configErr != nil {
-		requesterr.Log(r.Context(), h.logger, "rest", http.StatusInternalServerError, h.configErr)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "invalid request body limit configuration"})
-		return
-	}
 	h.mux.ServeHTTP(w, r)
 }
 
@@ -370,6 +382,13 @@ func (h *Handler) registerRoutes() {
 	})
 
 	h.protected("POST "+bp+"/datasets/{dataset}/snapshot", func(w http.ResponseWriter, r *http.Request) {
+		release, ok := h.acquireImport()
+		if !ok {
+			w.Header().Set("Retry-After", "1")
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": ErrorCodeSnapshotImportBusy})
+			return
+		}
+		defer release()
 		var snap domain.Snapshot
 		if err := decodeJSON(w, r, h.cfg.MaxSnapshotBytes, &snap); err != nil {
 			h.writeErr(w, r, err)

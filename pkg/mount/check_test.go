@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/fastygo/server/internal/testutil"
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/entity"
 	"github.com/fastygo/server/pkg/httpapi"
@@ -39,7 +40,7 @@ func TestCheckMounts(t *testing.T) {
 	if !errors.Is(err, domain.ErrValidation) || !strings.Contains(err.Error(), "one on a, two on a") {
 		t.Fatalf("expected missing mounts: %v", err)
 	}
-	mount.Mount(http.NewServeMux(), svc, httpapi.Config{OfflineMode: true})
+	testutil.Must(mount.Mount(http.NewServeMux(), svc, httpapi.Config{OfflineMode: true}))
 	if err := mount.MountModules(ctx, svc, map[string][]string{"a": {"one", "two"}}); err != nil {
 		t.Fatal(err)
 	}

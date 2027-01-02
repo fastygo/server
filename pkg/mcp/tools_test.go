@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/fastygo/server/internal/testutil"
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/mcp"
 	"github.com/fastygo/server/pkg/service"
@@ -71,18 +72,12 @@ func TestToolProviderCollisions(t *testing.T) {
 	for _, name := range []string{"records.list", "dup"} {
 		a := &provider{tools: []mcp.ToolDescriptor{{Name: "dup"}}}
 		b := &provider{tools: []mcp.ToolDescriptor{{Name: name}}}
-		h, err := mcp.NewHandlerWithTools(newSvc(), nil, mcp.WithTools(a), mcp.WithTools(b))
-		if !errors.Is(err, domain.ErrDuplicate) || h.Err() == nil {
-			t.Fatalf("collision %s: %v", name, err)
-		}
-		req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		if rec.Code != http.StatusInternalServerError {
-			t.Fatalf("handler with collision served: %d", rec.Code)
+		h, err := mcp.NewHandler(newSvc(), nil, mcp.WithTools(a), mcp.WithTools(b))
+		if !errors.Is(err, domain.ErrDuplicate) || h != nil {
+			t.Fatalf("collision %s: handler %v, error %v", name, h, err)
 		}
 	}
-	if _, err := mcp.NewHandlerWithTools(newSvc(), nil, mcp.WithTools(nil)); !errors.Is(err, domain.ErrValidation) {
+	if _, err := mcp.NewHandler(newSvc(), nil, mcp.WithTools(nil)); !errors.Is(err, domain.ErrValidation) {
 		t.Fatalf("nil provider: %v", err)
 	}
 }
@@ -99,7 +94,7 @@ func TestMCPRecordsListFilters(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h := mcp.NewHandler(svc, nil)
+	h := testutil.Must(mcp.NewHandler(svc, nil))
 	out := rpc(t, h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"records.list","arguments":{"datasetId":"app","collection":"notes","filters":[{"field":"kind","value":"x"}],"limit":1}}}`)
 	if !strings.Contains(out, `"id":"a"`) || strings.Contains(out, `"id":"b"`) || strings.Contains(out, `"id":"c"`) || !strings.Contains(out, "nextCursor") {
 		t.Fatalf("filtered list: %s", out)

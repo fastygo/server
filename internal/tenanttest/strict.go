@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/fastygo/server/internal/testutil"
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/mcp"
 	"github.com/fastygo/server/pkg/ports"
@@ -110,7 +111,7 @@ func RunStrictCollections(t *testing.T, open func(*testing.T) ports.Store) {
 
 	call := func(p domain.Principal, name string, args map[string]any) (json.RawMessage, string) {
 		t.Helper()
-		h := mcp.NewHandler(svc, func(*http.Request) domain.Principal { return p })
+		h := testutil.Must(mcp.NewHandler(svc, func(*http.Request) domain.Principal { return p }))
 		args["datasetId"] = ds
 		req, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": args}})
 		must(err)

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/fastygo/server/internal/testutil"
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/httpapi"
 	"github.com/fastygo/server/pkg/service"
@@ -26,7 +27,7 @@ func TestQueryOverRESTAndMCP(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h := httpapi.NewHandler(svc, httpapi.Config{OfflineMode: true})
+	h := testutil.Must(httpapi.NewHandler(svc, httpapi.Config{OfflineMode: true}))
 	if got := call(h, "POST", "/api/v1/datasets/a/indexes", "", `{"name":"field_k","collection":"items","fields":["k"]}`); got.Code != 201 {
 		t.Fatalf("index: %d %s", got.Code, got.Body)
 	}

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/fastygo/server/internal/testutil"
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/mcp"
 )
@@ -23,7 +24,7 @@ func TestMCPRecordsListOperatorFilters(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h := mcp.NewHandler(svc, nil)
+	h := testutil.Must(mcp.NewHandler(svc, nil))
 	out := rpc(t, h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"records.list","arguments":{"datasetId":"app","collection":"notes","filters":[{"op":"contains","field":"title","value":"SHIRT"}]}}}`)
 	if !strings.Contains(out, `"id":"a"`) || strings.Contains(out, `"id":"b"`) {
 		t.Fatalf("contains: %s", out)

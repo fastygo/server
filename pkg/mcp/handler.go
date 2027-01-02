@@ -42,16 +42,20 @@ const DefaultMaxRequestBytes int64 = requestbody.DefaultMaxRequestBytes
 // Config configures MCP request limits.
 type Config struct {
 	// MaxRequestBytes limits the request body. Zero uses DefaultMaxRequestBytes
-	// (1 MiB). Negative values are rejected: they are reported by Handler.Err,
-	// and the handler answers every request with a JSON-RPC internal error.
+	// (1 MiB). Negative values make the constructor return an error.
 	// The limit cannot be disabled.
 	MaxRequestBytes int64
+}
+
+// Validate checks the configured limits. A zero value selects the default.
+func (c Config) Validate() error {
+	return requestbody.Validate("MaxRequestBytes", c.MaxRequestBytes)
 }
 
 // WithConfig applies cfg to the MCP handler.
 func WithConfig(cfg Config) Option {
 	return func(h *Handler) error {
-		if err := requestbody.Validate("MaxRequestBytes", cfg.MaxRequestBytes); err != nil {
+		if err := cfg.Validate(); err != nil {
 			return err
 		}
 		h.maxRequestBytes = requestbody.Limit(cfg.MaxRequestBytes, DefaultMaxRequestBytes)
@@ -90,9 +94,9 @@ type Handler struct {
 	maxRequestBytes int64
 }
 
-// Options are applied in order. Construction errors are reported by Handler.Err;
-// a handler with an error answers every request with a JSON-RPC internal error.
-func NewHandler(svc *service.CoreService, principalFn func(r *http.Request) domain.Principal, opts ...Option) *Handler {
+// NewHandler creates an MCP handler. Options are applied in order.
+// It returns an error if an option, the configuration, or the registered tools are invalid.
+func NewHandler(svc *service.CoreService, principalFn func(r *http.Request) domain.Principal, opts ...Option) (*Handler, error) {
 	if principalFn == nil {
 		principalFn = func(_ *http.Request) domain.Principal {
 			return domain.DefaultAgentPrincipal("mcp-default")
@@ -101,12 +105,13 @@ func NewHandler(svc *service.CoreService, principalFn func(r *http.Request) doma
 	h := &Handler{svc: svc, principal: principalFn, maxRequestBytes: DefaultMaxRequestBytes}
 	for _, opt := range opts {
 		if err := opt(h); err != nil {
-			h.err = err
-			return h
+			return nil, err
 		}
 	}
-	h.err = h.registerTools()
-	return h
+	if err := h.registerTools(); err != nil {
+		return nil, err
+	}
+	return h, nil
 }
 
 // WithLogger sets the logger for MCP errors. A nil logger uses slog.Default().
@@ -117,10 +122,11 @@ func WithLogger(logger *slog.Logger) Option {
 	}
 }
 
-// NewHandlerWithTools is NewHandler returning the construction error instead of storing it.
+// NewHandlerWithTools is equivalent to NewHandler.
+//
+// Deprecated: use NewHandler, which also returns construction errors.
 func NewHandlerWithTools(svc *service.CoreService, principalFn func(r *http.Request) domain.Principal, opts ...Option) (*Handler, error) {
-	h := NewHandler(svc, principalFn, opts...)
-	return h, h.err
+	return NewHandler(svc, principalFn, opts...)
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/fastygo/server/internal/testutil"
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/entity"
 	"github.com/fastygo/server/pkg/httpapi"
@@ -135,7 +136,7 @@ func TestAPIContract(t *testing.T) {
 	if err := svc.RegisterMutationBinding(ctx, admin, "app", domain.MutationBinding{Name: "form", Collection: "notes"}); err != nil {
 		t.Fatal(err)
 	}
-	h := httpapi.NewHandler(svc, httpapi.Config{OfflineMode: true})
+	h := testutil.Must(httpapi.NewHandler(svc, httpapi.Config{OfflineMode: true}))
 	do := func(method, path, body string, want int) []byte {
 		t.Helper()
 		rec := httptest.NewRecorder()

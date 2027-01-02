@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fastygo/server/internal/testutil"
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/httpapi"
 	"github.com/fastygo/server/pkg/mcp"
@@ -108,11 +109,11 @@ func TestRequestCancellationAndDeadlines(t *testing.T) {
 				method, path, body := http.MethodGet, "/api/v1/datasets", ""
 				switch transport {
 				case "rest":
-					h = httpapi.NewHandler(svc, httpapi.Config{OfflineMode: true})
+					h = testutil.Must(httpapi.NewHandler(svc, httpapi.Config{OfflineMode: true}))
 				case "mcp":
-					h = mcp.NewHandler(svc, func(*http.Request) domain.Principal { return domain.OfflinePrincipal{} })
+					h = testutil.Must(mcp.NewHandler(svc, func(*http.Request) domain.Principal { return domain.OfflinePrincipal{} }))
 				case "embedded mcp":
-					h = httpapi.NewHandler(svc, httpapi.Config{OfflineMode: true}, httpapi.WithAuthenticator(httpapi.StaticTokens(httpapi.Config{OfflineMode: true})))
+					h = testutil.Must(httpapi.NewHandler(svc, httpapi.Config{OfflineMode: true}, httpapi.WithAuthenticator(httpapi.StaticTokens(httpapi.Config{OfflineMode: true}))))
 				}
 				if transport != "rest" {
 					method, path = http.MethodPost, "/mcp"
@@ -211,7 +212,7 @@ func TestCustomErrorLogger(t *testing.T) {
 	st := memory.NewStore()
 	ds := &contextDatasetStore{Store: st, err: errors.New("custom logger failure")}
 	svc := service.NewCoreService(ds, st, st, st, st)
-	h := httpapi.NewHandler(svc, httpapi.Config{OfflineMode: true}, httpapi.WithLogger(logger))
+	h := testutil.Must(httpapi.NewHandler(svc, httpapi.Config{OfflineMode: true}, httpapi.WithLogger(logger)))
 	for _, path := range []string{"/api/v1/datasets", "/mcp"} {
 		logs.Reset()
 		var req *http.Request
@@ -227,7 +228,7 @@ func TestCustomErrorLogger(t *testing.T) {
 		}
 	}
 	logs.Reset()
-	standalone := mcp.NewHandler(svc, func(*http.Request) domain.Principal { return domain.OfflinePrincipal{} }, mcp.WithLogger(logger))
+	standalone := testutil.Must(mcp.NewHandler(svc, func(*http.Request) domain.Principal { return domain.OfflinePrincipal{} }, mcp.WithLogger(logger)))
 	standalone.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"datasets.list"}}`)))
 	if !strings.Contains(logs.String(), "custom logger failure") {
 		t.Errorf("standalone MCP logger missed error: %s", logs.String())
@@ -248,15 +249,15 @@ func TestAuthenticatorContextErrors(t *testing.T) {
 		logger := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
 		auth := httpapi.AuthenticatorFunc(func(*http.Request) (domain.Principal, error) { return nil, tc.err })
 		handlers := []http.Handler{
-			httpapi.NewHandler(svc, httpapi.Config{}, httpapi.WithAuthenticator(auth), httpapi.WithLogger(logger)),
+			testutil.Must(httpapi.NewHandler(svc, httpapi.Config{}, httpapi.WithAuthenticator(auth), httpapi.WithLogger(logger))),
 		}
 		rec := httptest.NewRecorder()
 		handlers[0].ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/datasets", nil))
 		all := []*httptest.ResponseRecorder{rec}
 		for _, h := range []http.Handler{
 			handlers[0],
-			mcp.NewHandler(svc, nil, mcp.WithAuthenticator(auth), mcp.WithLogger(logger)),
-			mcp.NewHandler(svc, httpapi.PrincipalFunc(auth), mcp.WithLogger(logger)),
+			testutil.Must(mcp.NewHandler(svc, nil, mcp.WithAuthenticator(auth), mcp.WithLogger(logger))),
+			testutil.Must(mcp.NewHandler(svc, httpapi.PrincipalFunc(auth), mcp.WithLogger(logger))),
 		} {
 			r := httptest.NewRecorder()
 			h.ServeHTTP(r, httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)))
