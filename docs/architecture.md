@@ -35,7 +35,7 @@ flowchart TD
 | `pkg/ports` | Interfaces for storage, queues, and modules |
 | `pkg/entity` | Entity v3 projection, validation, PII stripping, fingerprint, requirements |
 | `pkg/service` | `CoreService`: authorization, validation, guards, transactions, module dispatch |
-| `pkg/store` | Memory, SQLite, PostgreSQL, and MariaDB stores; migration; shared store suites |
+| `pkg/store` | Memory, SQLite, and PostgreSQL stores; migration; shared store suites |
 | `pkg/outbox` | Leased dispatcher, background worker, signed webhooks |
 | `pkg/httpapi`, `pkg/mcp` | Transports that authenticate and call `CoreService` |
 | `pkg/mount` | Attaches the handler to a host router and mounts modules on datasets |
@@ -75,7 +75,7 @@ Snapshots and deltas replicate one dataset between replicas. Snapshot records ca
 
 ## Storage
 
-SQL drivers share `pkg/store/sqlstore`. Writers are serialized per dataset. A transaction that declares no datasets with `ports.WithDatasets` locks the whole database. Job consumers claim rows with `SKIP LOCKED` outside that lock, and snapshot exports read a consistent database snapshot. PostgreSQL and MariaDB support several processes on one database. MariaDB record IDs are case-insensitive and limited to 63 characters.
+SQL drivers share `pkg/store/sqlstore`. Writers are serialized per dataset. A transaction that declares no datasets with `ports.WithDatasets` locks the whole database. Job consumers claim rows with `SKIP LOCKED` outside that lock, and snapshot exports read a consistent database snapshot. PostgreSQL supports several processes on one database.
 
 `migrate.CopyAllWithOptions` copies datasets, records, tombstones, and unresolved sync conflicts, plus media, jobs, and idempotency keys when selected. `migrate.Verify` compares those. It does not compare index definitions, which are not copied, nor dataset names, entity model bodies, or timestamps.
 

@@ -46,7 +46,6 @@ ADR-0023 scoped record reads, lists, queries, and writes by tenant, but left thr
 - **Behavior change:** creating a record whose ID exists only in another tenant now succeeds instead of returning `domain.ErrNotFound`. Clients that relied on collection-wide ID uniqueness across tenants must not do so.
 - **Behavior change:** an unscoped read, update, or delete by an ID shared by several tenants returns `domain.ErrValidation` instead of picking one row.
 - No public Go signature changed. `FingerprintV3` is unchanged. Schema changes are additive columns and tables created on open.
-- MariaDB limits one chunk, not one blob, to `max_allowed_packet`.
 
 ## Verification on PostgreSQL 17
 
@@ -61,4 +60,3 @@ ADR-0023 scoped record reads, lists, queries, and writes by tenant, but left thr
 
   Across the three runs, the highest peak was 19.81 MiB. Additional runs with 16 MiB and 128 MiB blobs showed the same read peak of about 19.8 MiB, so memory does not grow with the blob size. Reading uses more heap than on SQLite (about 7 MB previously reported) because pgx and `database/sql` copy each chunk and uncollected chunks accumulate until garbage collection. The CI test fails if an operation increases the heap by 32 MiB or more. These numbers cover the Go process only, not the PostgreSQL server.
 - Both tests run explicitly in the existing CI `gate` job, which provides PostgreSQL 17, and CI fails if either test is skipped.
-- MariaDB is also a supported driver. A one-off local check on MariaDB 11.8 upgraded data written by `d206056` and passed the same tenant isolation and per-tenant ID checks. MariaDB upgrade and 64 MiB memory tests are not separately added to CI.

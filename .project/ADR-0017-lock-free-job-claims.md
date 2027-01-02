@@ -11,7 +11,7 @@ Claiming, acknowledging, and retrying jobs waited behind every data writer.
 ## Decision
 
 - Queue operations run in their own transaction without the writer lock.
-- PostgreSQL and MariaDB claim the next job state row with `FOR UPDATE SKIP LOCKED` under `READ COMMITTED`.
+- PostgreSQL claims the next job state row with `FOR UPDATE SKIP LOCKED` under `READ COMMITTED`.
 - Ack, Retry, and Requeue lock only the affected job state row.
 - Enqueue stays inside the writer's transaction so outbox events remain atomic.
 

@@ -34,7 +34,7 @@ func (s *Store) addColumn(ctx context.Context, table, column, typ string) error 
 		return nil
 	}
 	stmt := "ALTER TABLE " + table + " ADD COLUMN " + column + " " + typ
-	if s.dialect.Name() == "postgres" || s.dialect.Name() == "mariadb" {
+	if s.dialect.Name() == "postgres" {
 		stmt = "ALTER TABLE " + table + " ADD COLUMN IF NOT EXISTS " + column + " " + typ
 	}
 	if _, err := s.db.ExecContext(ctx, stmt); err != nil && !s.hasColumn(ctx, table, column) {
@@ -47,9 +47,6 @@ func (s *Store) addColumn(ctx context.Context, table, column, typ string) error 
 // field of each collection. Existing rows keep their IDs as public IDs.
 func (s *Store) upgradeTenantIDs(ctx context.Context) error {
 	text := "TEXT"
-	if s.dialect.Name() == "mariadb" {
-		text = "VARCHAR(255)"
-	}
 	for _, table := range []string{"fastygo_records", "fastygo_tombstones"} {
 		fresh := !s.hasColumn(ctx, table, "public_id")
 		if err := s.addColumn(ctx, table, "public_id", text+" NULL"); err != nil {
@@ -73,9 +70,6 @@ func (s *Store) upgradeTenantIDs(ctx context.Context) error {
 	if err := s.execAll(ctx, s.extTable("fastygo_tenant_fields", `dataset_id {id} NOT NULL, collection {id} NOT NULL,
 		field {id} NOT NULL, PRIMARY KEY (dataset_id, collection)`)); err != nil {
 		return err
-	}
-	if s.dialect.Name() == "mariadb" {
-		return nil
 	}
 	return s.execAll(ctx,
 		"CREATE INDEX IF NOT EXISTS idx_fastygo_records_public ON fastygo_records (dataset_id, collection, public_id)",

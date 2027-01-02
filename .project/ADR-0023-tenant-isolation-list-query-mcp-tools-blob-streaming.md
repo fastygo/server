@@ -19,13 +19,13 @@ Downstream hosts such as `fastygo/core` isolate tenants themselves: they check r
 - Creates and intake submissions under a tenant scope are stamped with the tenant. A payload that names a different tenant is rejected with `domain.ErrValidation`.
 - `PatchRecord` rejects a patch that contains the tenant field. Stores also reject `UpdateRecord` under a tenant scope when the tenant field value changes.
 - `ExecuteAction` binds the tenant scope to the action context, so module code that reads through the service or the store with that context is scoped too.
-- The memory store applies the same rules in process, so the shared contract suite covers memory, SQLite, PostgreSQL, and MariaDB.
+- The memory store applies the same rules in process, so the shared contract suite covers memory, SQLite, and PostgreSQL.
 
 ### Shared collections
 
 - `CoreService.SetTenantField("")` disables the default tenant field. Only collections registered with a non-empty field through `SetCollectionTenantField` are tenant-scoped; all other collections are shared. Calling `SetTenantField` later with a non-empty field restores the default.
 - `CoreService.SetCollectionShared(datasetID, collection)` and `CoreService.SetCollectionTenantField(datasetID, collection, "")` both mark one collection of one dataset as shared, while other collections keep the default field. The last call for a collection wins.
-- Shared collections are read without a tenant filter, including list, `ListRecordsQuery`, query, index lookup, and MCP paths. Creates and intake are not stamped, and patches and store updates are not tenant-checked. The same behavior applies to memory, SQLite, PostgreSQL, and MariaDB. Capabilities and PII rules are unchanged.
+- Shared collections are read without a tenant filter, including list, `ListRecordsQuery`, query, index lookup, and MCP paths. Creates and intake are not stamped, and patches and store updates are not tenant-checked. The same behavior applies to memory, SQLite, and PostgreSQL. Capabilities and PII rules are unchanged.
 - In `domain.TenantScope`, an empty value in `Fields` marks a collection as shared, and `DisableDefaultField` shares every collection without an override. `FieldFor` then returns `""`. The zero value keeps the original behavior: every collection uses `tenant_id`.
 - Until this change both setters rejected an empty field, so existing service configuration is unaffected.
 
@@ -59,7 +59,7 @@ Downstream hosts such as `fastygo/core` isolate tenants themselves: they check r
 
 - `ports.BlobStreamStore` adds `PutBlobStream(ctx, io.Reader) (digest string, size int64, err error)`, `OpenBlob(ctx, digest) (io.ReadCloser, error)`, and idempotent `DeleteBlob(ctx, digest) error`. It is a separate optional interface so existing `MediaStore` implementations keep compiling.
 - The sha256 digest is computed while reading. `PutBlob` is a thin wrapper over `PutBlobStream`.
-- Limit: blobs live in a BLOB (SQLite), BYTEA (PostgreSQL), or LONGBLOB (MariaDB) column bound as one parameter through `database/sql`. The SQL drivers therefore buffer each blob in memory when writing and when opening it. `SetMaxBlobBytes(n)` on each driver caps the accepted size and returns `domain.ErrBlobTooLarge`; the default is no limit, as before. MariaDB also limits a blob to its `max_allowed_packet` (16 MiB by default), so the 40 MB contract case falls back to 8 MB when the server reports that limit.
+- Limit: blobs live in a BLOB (SQLite) or BYTEA (PostgreSQL) column bound as one parameter through `database/sql`. The SQL drivers therefore buffer each blob in memory when writing and when opening it. `SetMaxBlobBytes(n)` on each driver caps the accepted size and returns `domain.ErrBlobTooLarge`; the default is no limit, as before.
 - `migrate.CopyMedia` and media verification stream through `BlobStreamStore` when both stores implement it, and fall back to `[]byte` otherwise.
 
 ## Consequences

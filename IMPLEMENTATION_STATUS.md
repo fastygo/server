@@ -8,18 +8,18 @@
 - Deep `migrate.Verify` checking dataset metadata, record payloads (`Data`), tombstones, idempotency keys, and media blobs.
 - Persisted `MutationBinding`s on `Dataset` and fingerprint-keyed schema cache in `CoreService` (multi-instance safe).
 - Fail-closed online auth on REST (`pkg/httpapi`) and MCP (`pkg/mcp`) when `OfflineMode: false` and `BearerToken == ""`.
-- SQL drivers: pure-Go SQLite (`modernc.org/sqlite`), PostgreSQL (`pgx/v5`), MariaDB (`go-sql-driver/mysql`) sharing `pkg/store/sqlstore`.
+- SQL drivers: pure-Go SQLite (`modernc.org/sqlite`), PostgreSQL (`pgx/v5`) sharing `pkg/store/sqlstore`.
 - Dataset-scoped RBAC (`ScopedPrincipal`, read/write/admin grants) enforced in `CoreService`, REST, and MCP; PII redaction on writes and action results; `AllowedFields` enforced on intake.
 - Secondary and unique record indexes (`ports.IndexStore`) with normalization and partial filters on memory and SQL drivers.
 - Transactional outbox dispatcher (`pkg/outbox`) with leases, idempotency keys, backoff retries, and dead letters.
 - Dataset module mounts (`MountModule`) with schema compatibility checks and write guards against generic CRUD bypass.
 - Keyset pagination and filtered queries (`QueryRecords`, REST query parameters, MCP `records.query`) backed by record indexes.
 - Background job worker (`outbox.Worker`) with signed webhook delivery and dead-job administration.
-- Cross-handle concurrency suite (`storetest.RunConcurrencySuite`) for SQLite, PostgreSQL, and MariaDB; consistent snapshot export.
+- Cross-handle concurrency suite (`storetest.RunConcurrencySuite`) for SQLite, and PostgreSQL; consistent snapshot export.
 - Opt-in 100,000 record load test (`FASTYGO_LOAD_TEST=1 go test -run TestLoad100k -v ./pkg/store/factory`).
 - Contract tests with golden fixtures for Entity v3, REST, OpenAPI, and MCP (`pkg/contract`).
 - Shared architecture map (`docs/architecture.md`) and capability matrix (`docs/capabilities.md`).
-- GitHub Actions CI with live PostgreSQL and MariaDB suites, opt-in load workflow, and cross-repo integration tests (`scripts/integration.sh`).
+- GitHub Actions CI with live PostgreSQL suites, opt-in load workflow, and cross-repo integration tests (`scripts/integration.sh`).
 - Sync conflict detection: identical replays are no-ops, diverging edits at the same version are rejected and kept in `ports.ConflictStore` (`/datasets/{dataset}/conflicts`).
 - Snapshot imports through `CoreService` validate every record against the active Entity v3 schema inside the import transaction.
 - Monotonic record versions across delete and re-create (`Tombstone.Version`), so re-created IDs propagate through delta sync.
@@ -27,8 +27,8 @@
 - `migrate.Verify` compares mutation bindings and tombstone versions.
 - Every store requires the current record version on update; PATCH without a version is rejected.
 - `CoreService.Atomic` fails closed with `ErrTransactionRequired` when the store has no `ports.Transactor`; intake retries recover on non-transactional adapters.
-- Per-dataset write locking on PostgreSQL and MariaDB (`ports.WithDatasets`), with sorted lock order for multi-dataset transactions.
-- Job claims use `FOR UPDATE SKIP LOCKED` on PostgreSQL and MariaDB and do not wait for data writers.
+- Per-dataset write locking on PostgreSQL (`ports.WithDatasets`), with sorted lock order for multi-dataset transactions.
+- Job claims use `FOR UPDATE SKIP LOCKED` on PostgreSQL and do not wait for data writers.
 - Consistent snapshot export through a read-only `REPEATABLE READ` transaction that does not block writers.
 - Opt-in HTTP API and concurrent dataset load tests (`TestLoadHTTP`, `TestLoadConcurrentDatasets`) with results in `docs/performance.md`.
 - Startup check for missing module mounts (`mount.CheckMounts`, `CoreService.MissingMounts`) and opt-in enforcement with `CoreService.RequireMounts`.

@@ -41,7 +41,7 @@ func (s *Store) lockWriters(ctx context.Context, tx *sql.Tx, scope []string) err
 	case "sqlite":
 		_, err := tx.ExecContext(ctx, "UPDATE fastygo_transaction_lock SET id = id WHERE id = 1")
 		return err
-	case "postgres", "mariadb":
+	case "postgres":
 	default:
 		return nil
 	}
@@ -51,10 +51,6 @@ func (s *Store) lockWriters(ctx context.Context, tx *sql.Tx, scope []string) err
 	}
 	share := "SELECT id FROM fastygo_transaction_lock WHERE id = 1 FOR SHARE"
 	lock := "INSERT INTO fastygo_dataset_locks (dataset_id) VALUES (?) ON CONFLICT (dataset_id) DO UPDATE SET dataset_id = EXCLUDED.dataset_id"
-	if name == "mariadb" {
-		share = "SELECT id FROM fastygo_transaction_lock WHERE id = 1 LOCK IN SHARE MODE"
-		lock = "INSERT INTO fastygo_dataset_locks (dataset_id) VALUES (?) ON DUPLICATE KEY UPDATE dataset_id = dataset_id"
-	}
 	if err := tx.QueryRowContext(ctx, share).Scan(&id); err != nil {
 		return err
 	}

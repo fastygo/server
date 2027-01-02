@@ -24,8 +24,6 @@ func (s *Store) createChunkTable(ctx context.Context) error {
 	switch s.dialect.Name() {
 	case "postgres":
 		blob = "BYTEA"
-	case "mariadb":
-		blob = "LONGBLOB"
 	}
 	return s.execAll(ctx, s.extTable("fastygo_media_chunks", `digest VARCHAR(128) NOT NULL, seq {int} NOT NULL,
 		data `+blob+` NOT NULL, PRIMARY KEY (digest, seq)`))

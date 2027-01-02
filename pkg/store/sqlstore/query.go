@@ -98,8 +98,6 @@ func (s *Store) jsonEquals(field, want string) (string, []any) {
 	switch s.dialect.Name() {
 	case "postgres":
 		return `(jsonb_typeof(r.data_json -> '` + field + `') IN ('string', 'number', 'boolean') AND r.data_json ->> '` + field + `' = ?)`, []any{want}
-	case "mariadb":
-		return "(JSON_TYPE(JSON_EXTRACT(r.data_json, " + path + ")) IN ('STRING', 'INTEGER', 'DOUBLE', 'BOOLEAN') AND BINARY JSON_UNQUOTE(JSON_EXTRACT(r.data_json, " + path + ")) = ?)", []any{want}
 	}
 	return `(CASE json_type(r.data_json, ` + path + `)
 		WHEN 'true' THEN 'true' WHEN 'false' THEN 'false'

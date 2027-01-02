@@ -9,16 +9,13 @@ import (
 // extTable renders a portable CREATE TABLE statement.
 // Placeholders: {id} identifier, {key} hash key, {text} long text, {int} integer.
 func (s *Store) extTable(name, body string) string {
-	id, key, text, integer, suffix := "TEXT", "TEXT", "TEXT", "INTEGER", ""
+	id, key, text, integer := "TEXT", "TEXT", "TEXT", "INTEGER"
 	switch s.dialect.Name() {
 	case "postgres":
 		integer = "BIGINT"
-	case "mariadb":
-		id, key, text, integer = "VARCHAR(64)", "CHAR(64)", "LONGTEXT", "BIGINT"
-		suffix = " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin"
 	}
 	r := strings.NewReplacer("{id}", id, "{key}", key, "{text}", text, "{int}", integer)
-	return "CREATE TABLE IF NOT EXISTS " + name + " (" + r.Replace(body) + ")" + suffix
+	return "CREATE TABLE IF NOT EXISTS " + name + " (" + r.Replace(body) + ")"
 }
 
 func (s *Store) execAll(ctx context.Context, stmts ...string) error {
@@ -39,8 +36,8 @@ func (s *Store) createExtensions(ctx context.Context) error {
 	}
 	if err := s.execAll(ctx,
 		s.extTable("fastygo_dataset_locks", "dataset_id {id} PRIMARY KEY"),
-		strings.Replace(s.extTable("fastygo_record_ancestry", `dataset_id {id} NOT NULL, collection {id} NOT NULL, id {id} NOT NULL,
-			revision {int} NOT NULL, ancestry_json {text} NOT NULL, PRIMARY KEY (dataset_id, collection, id)`), " COLLATE=utf8mb4_bin", "", 1),
+		s.extTable("fastygo_record_ancestry", `dataset_id {id} NOT NULL, collection {id} NOT NULL, id {id} NOT NULL,
+			revision {int} NOT NULL, ancestry_json {text} NOT NULL, PRIMARY KEY (dataset_id, collection, id)`),
 		s.extTable("fastygo_sync_conflicts", `dataset_id {id} NOT NULL, collection {id} NOT NULL, id {id} NOT NULL,
 			conflict_json {text} NOT NULL, PRIMARY KEY (dataset_id, collection, id)`),
 	); err != nil {
@@ -66,8 +63,5 @@ func (s *Store) createExtensions(ctx context.Context) error {
 
 // createIndexed creates a table together with one secondary index.
 func (s *Store) createIndexed(ctx context.Context, table, body, index, cols string) error {
-	if s.dialect.Name() == "mariadb" {
-		return s.execAll(ctx, s.extTable(table, body+", INDEX "+index+" ("+cols+")"))
-	}
 	return s.execAll(ctx, s.extTable(table, body), "CREATE INDEX IF NOT EXISTS "+index+" ON "+table+" ("+cols+")")
 }

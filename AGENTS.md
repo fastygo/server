@@ -6,7 +6,7 @@
 ## Repository Rules
 - English-only for code, docs, tests, and commits (enforced by `scripts/push-gate.sh`).
 - Push directly to `main` (no feature branches, no pull requests).
-- Always run `bash scripts/push-gate.sh` before pushing. CI runs the same gate with live PostgreSQL and MariaDB.
+- Always run `bash scripts/push-gate.sh` before pushing. CI runs the same gate with live PostgreSQL.
 - Run `bash scripts/integration.sh` with sibling `cms` and `crm` checkouts after changing public APIs.
 - Hosts must mount modules with `mount.MountModules` at startup and verify with `mount.CheckMounts`.
 - Never run destructive live DB tests against production DSNs (`FASTYGO_TEST_*_DSN` + `FASTYGO_TEST_ALLOW_TRUNCATE=1` are strictly opt-in).
@@ -16,7 +16,7 @@
 - `pkg/ports`: Interfaces (`Store`, `Transactor`, `Module`, `DatasetStore`, `RecordStore`, `SnapshotStore`, `MediaStore`, `JobQueue`).
 - `pkg/entity`: Entity v3 JSON schema validation, strict field type checking, PII stripping, deterministic fingerprinting.
 - `pkg/service`: `CoreService` (shared by REST and MCP), `WithinTx` unit-of-work, persisted `MutationBinding`s, fingerprint-keyed live model cache.
-- `pkg/store/{memory,sqlstore,sqlite,postgres,mariadb,factory,migrate}`: Persistence drivers and `migrate.Copy` / `migrate.Verify`.
+- `pkg/store/{memory,sqlstore,sqlite,postgres,factory,migrate}`: Persistence drivers and `migrate.Copy` / `migrate.Verify`.
 - `pkg/httpapi` & `pkg/mcp`: `net/http` REST and JSON-RPC MCP transports (fail-closed in online mode when `BearerToken` is unset).
 - `pkg/mount`: Framework mount adapter for host applications.
 - `pkg/outbox`: Leased outbox dispatcher, background worker, and webhooks.

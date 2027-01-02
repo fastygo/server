@@ -29,7 +29,6 @@
 | memory | No | No | Yes | Yes | Always |
 | sqlite | Yes | Limited | Yes | Yes | Always |
 | postgres | Yes | Yes | Yes | Yes | `FASTYGO_TEST_POSTGRES_DSN` |
-| mariadb | Yes | Yes | Yes | Yes | `FASTYGO_TEST_MARIADB_DSN` |
 
 ## Roles
 

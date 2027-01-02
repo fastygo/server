@@ -121,8 +121,6 @@ func (s *Store) listPredicates(ctx context.Context, datasetID, collection string
 			switch s.dialect.Name() {
 			case "sqlite":
 				sqlText += " LIMIT -1"
-			case "mariadb":
-				sqlText += " LIMIT 18446744073709551615"
 			}
 		}
 		if lq.Offset > 0 {

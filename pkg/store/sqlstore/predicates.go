@@ -10,9 +10,6 @@ import (
 )
 
 func (s *Store) quoteIdent(name string) string {
-	if s.dialect.Name() == "mariadb" {
-		return "`" + strings.ReplaceAll(name, "`", "``") + "`"
-	}
 	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }
 
@@ -103,8 +100,6 @@ func (s *Store) isNullSQL(field string) string {
 	switch s.dialect.Name() {
 	case "postgres":
 		return "((r.data_json -> '" + field + "') IS NULL OR jsonb_typeof(r.data_json -> '" + field + "') = 'null')"
-	case "mariadb":
-		return "(JSON_EXTRACT(r.data_json, " + path + ") IS NULL OR JSON_TYPE(JSON_EXTRACT(r.data_json, " + path + ")) = 'NULL')"
 	default:
 		return "(json_type(r.data_json, " + path + ") IS NULL OR json_type(r.data_json, " + path + ") = 'null')"
 	}
@@ -115,8 +110,6 @@ func (s *Store) nonNullMarkerSQL(field string) string {
 	switch s.dialect.Name() {
 	case "postgres":
 		return "CASE WHEN (r.data_json -> '" + field + "') IS NOT NULL AND jsonb_typeof(r.data_json -> '" + field + "') != 'null' THEN 1 END"
-	case "mariadb":
-		return "CASE WHEN JSON_EXTRACT(r.data_json, " + path + ") IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(r.data_json, " + path + ")) != 'NULL' THEN 1 END"
 	default:
 		return "CASE WHEN json_type(r.data_json, " + path + ") IS NOT NULL AND json_type(r.data_json, " + path + ") != 'null' THEN 1 END"
 	}
@@ -127,8 +120,6 @@ func (s *Store) textExpr(field string) string {
 	switch s.dialect.Name() {
 	case "postgres":
 		return "(CASE WHEN jsonb_typeof(r.data_json -> '" + field + "') = 'string' THEN r.data_json ->> '" + field + "' END)"
-	case "mariadb":
-		return "(CASE WHEN JSON_TYPE(JSON_EXTRACT(r.data_json, " + path + ")) = 'STRING' THEN JSON_UNQUOTE(JSON_EXTRACT(r.data_json, " + path + ")) END)"
 	default:
 		return "(CASE WHEN json_type(r.data_json, " + path + ") = 'text' THEN json_extract(r.data_json, " + path + ") END)"
 	}
@@ -139,8 +130,6 @@ func (s *Store) textCollateExpr(field string) string {
 	switch s.dialect.Name() {
 	case "postgres":
 		return "(CASE WHEN jsonb_typeof(r.data_json -> '" + field + "') = 'string' THEN (r.data_json ->> '" + field + "') COLLATE \"C\" END)"
-	case "mariadb":
-		return "(CASE WHEN JSON_TYPE(JSON_EXTRACT(r.data_json, " + path + ")) = 'STRING' THEN BINARY JSON_UNQUOTE(JSON_EXTRACT(r.data_json, " + path + ")) END)"
 	default:
 		return "(CASE WHEN json_type(r.data_json, " + path + ") = 'text' THEN json_extract(r.data_json, " + path + ") END)"
 	}
@@ -152,8 +141,6 @@ func (s *Store) numExpr(field, fieldType string) string {
 		switch s.dialect.Name() {
 		case "postgres":
 			return "(CASE WHEN jsonb_typeof(r.data_json -> '" + field + "') IN ('number', 'string') THEN (r.data_json ->> '" + field + "')::double precision END)"
-		case "mariadb":
-			return "(CASE WHEN JSON_TYPE(JSON_EXTRACT(r.data_json, " + path + ")) IN ('INTEGER', 'DOUBLE', 'STRING') THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(r.data_json, " + path + ")) AS DOUBLE) END)"
 		default:
 			return "(CASE WHEN json_type(r.data_json, " + path + ") IN ('integer', 'real', 'text') THEN CAST(json_extract(r.data_json, " + path + ") AS REAL) END)"
 		}
@@ -161,8 +148,6 @@ func (s *Store) numExpr(field, fieldType string) string {
 	switch s.dialect.Name() {
 	case "postgres":
 		return "(CASE WHEN jsonb_typeof(r.data_json -> '" + field + "') = 'number' THEN (r.data_json ->> '" + field + "')::double precision END)"
-	case "mariadb":
-		return "(CASE WHEN JSON_TYPE(JSON_EXTRACT(r.data_json, " + path + ")) IN ('INTEGER', 'DOUBLE') THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(r.data_json, " + path + ")) AS DOUBLE) END)"
 	default:
 		return "(CASE WHEN json_type(r.data_json, " + path + ") IN ('integer', 'real') THEN CAST(json_extract(r.data_json, " + path + ") AS REAL) END)"
 	}
@@ -173,8 +158,6 @@ func (s *Store) intExpr(field string) string {
 	switch s.dialect.Name() {
 	case "postgres":
 		return "(CASE WHEN jsonb_typeof(r.data_json -> '" + field + "') = 'number' THEN (r.data_json ->> '" + field + "')::bigint END)"
-	case "mariadb":
-		return "(CASE WHEN JSON_TYPE(JSON_EXTRACT(r.data_json, " + path + ")) IN ('INTEGER', 'DOUBLE') THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(r.data_json, " + path + ")) AS SIGNED) END)"
 	default:
 		return "(CASE WHEN json_type(r.data_json, " + path + ") IN ('integer', 'real') THEN CAST(json_extract(r.data_json, " + path + ") AS INTEGER) END)"
 	}
@@ -185,8 +168,6 @@ func (s *Store) boolIntExpr(field string) string {
 	switch s.dialect.Name() {
 	case "postgres":
 		return "(CASE WHEN jsonb_typeof(r.data_json -> '" + field + "') = 'boolean' THEN CASE WHEN (r.data_json -> '" + field + "')::boolean THEN 1 ELSE 0 END END)"
-	case "mariadb":
-		return "(CASE WHEN JSON_TYPE(JSON_EXTRACT(r.data_json, " + path + ")) = 'BOOLEAN' THEN CASE WHEN LOWER(JSON_UNQUOTE(JSON_EXTRACT(r.data_json, " + path + "))) = 'true' THEN 1 ELSE 0 END END)"
 	default:
 		return "(CASE json_type(r.data_json, " + path + ") WHEN 'true' THEN 1 WHEN 'false' THEN 0 END)"
 	}
@@ -208,8 +189,6 @@ func (s *Store) scalarExpr(field string) string {
 	switch s.dialect.Name() {
 	case "postgres":
 		return "(CASE WHEN jsonb_typeof(r.data_json -> '" + field + "') IN ('string', 'number', 'boolean') THEN r.data_json ->> '" + field + "' END)"
-	case "mariadb":
-		return "(CASE WHEN JSON_TYPE(JSON_EXTRACT(r.data_json, " + path + ")) IN ('STRING', 'INTEGER', 'DOUBLE', 'BOOLEAN') THEN BINARY JSON_UNQUOTE(JSON_EXTRACT(r.data_json, " + path + ")) END)"
 	default:
 		return "(CASE json_type(r.data_json, " + path + ") WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' WHEN 'text' THEN json_extract(r.data_json, " + path + ") WHEN 'integer' THEN CAST(json_extract(r.data_json, " + path + ") AS TEXT) WHEN 'real' THEN CAST(json_extract(r.data_json, " + path + ") AS TEXT) END)"
 	}
@@ -226,8 +205,6 @@ func (s *Store) boundCastSQL() string {
 	switch s.dialect.Name() {
 	case "postgres":
 		return "CAST(? AS DOUBLE PRECISION)"
-	case "mariadb":
-		return "CAST(? AS DOUBLE)"
 	default:
 		return "CAST(? AS REAL)"
 	}
@@ -301,8 +278,6 @@ func (s *Store) hasAnySQL(field string, values []string) (string, []any, error) 
 	switch s.dialect.Name() {
 	case "postgres":
 		return "EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(r.data_json -> '" + field + "') = 'array' THEN r.data_json -> '" + field + "' ELSE '[]'::jsonb END) AS e(v) WHERE e.v IN (" + m + "))", args, nil
-	case "mariadb":
-		return "EXISTS (SELECT 1 FROM JSON_TABLE(CASE WHEN JSON_TYPE(JSON_EXTRACT(r.data_json, " + path + ")) = 'ARRAY' THEN JSON_EXTRACT(r.data_json, " + path + ") ELSE JSON_ARRAY() END, '$[*]' COLUMNS (v TEXT PATH '$')) AS jt WHERE BINARY jt.v IN (" + m + "))", args, nil
 	default:
 		return "EXISTS (SELECT 1 FROM json_each(CASE WHEN json_type(r.data_json, " + path + ") = 'array' THEN json_extract(r.data_json, " + path + ") ELSE '[]' END) WHERE json_each.value IN (" + m + "))", args, nil
 	}
@@ -315,9 +290,6 @@ func (s *Store) rangeSQL(field string, from, to *string) (string, []any, error) 
 	case "postgres":
 		num = "(CASE WHEN jsonb_typeof(r.data_json -> '" + field + "') = 'number' THEN (r.data_json ->> '" + field + "')::numeric END)"
 		text = "(CASE WHEN jsonb_typeof(r.data_json -> '" + field + "') = 'string' THEN r.data_json ->> '" + field + "' END)"
-	case "mariadb":
-		num = "(CASE WHEN JSON_TYPE(JSON_EXTRACT(r.data_json, " + path + ")) IN ('INTEGER', 'DOUBLE') THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(r.data_json, " + path + ")) AS DECIMAL(38, 10)) END)"
-		text = "(CASE WHEN JSON_TYPE(JSON_EXTRACT(r.data_json, " + path + ")) = 'STRING' THEN BINARY JSON_UNQUOTE(JSON_EXTRACT(r.data_json, " + path + ")) END)"
 	default:
 		num = "(CASE WHEN json_type(r.data_json, " + path + ") IN ('integer', 'real') THEN json_extract(r.data_json, " + path + ") END)"
 		text = "(CASE WHEN json_type(r.data_json, " + path + ") = 'text' THEN json_extract(r.data_json, " + path + ") END)"
@@ -326,8 +298,6 @@ func (s *Store) rangeSQL(field string, from, to *string) (string, []any, error) 
 	switch s.dialect.Name() {
 	case "postgres":
 		boundCast = "CAST(? AS NUMERIC)"
-	case "mariadb":
-		boundCast = "CAST(? AS DECIMAL(38, 10))"
 	}
 	numParts := []string{num + " IS NOT NULL"}
 	textParts := []string{text + " IS NOT NULL"}

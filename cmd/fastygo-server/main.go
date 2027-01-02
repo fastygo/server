@@ -33,7 +33,7 @@ func main() {
 
 	listen := flag.String("listen", "127.0.0.1:8080", "HTTP listen address")
 	basePath := flag.String("base-path", "/api/v1", "REST API base path")
-	dsn := flag.String("dsn", os.Getenv("FASTYGO_SERVER_DSN"), "Store DSN (memory://, sqlite://..., postgres://..., mariadb://...)")
+	dsn := flag.String("dsn", os.Getenv("FASTYGO_SERVER_DSN"), "Store DSN (memory://, sqlite://..., postgres://...)")
 	offline := flag.Bool("offline", true, "Run in local single-user offline mode")
 	credsFile := flag.String("credentials", os.Getenv("FASTYGO_SERVER_CREDENTIALS"), "JSON file with bearer credentials and dataset grants")
 	webhook := flag.String("webhook", os.Getenv("FASTYGO_SERVER_WEBHOOK_URL"), "URL that receives queued jobs")

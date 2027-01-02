@@ -23,13 +23,8 @@ func (s *Store) systemTimeKeySQL(field string) string {
 	switch s.dialect.Name() {
 	case "postgres":
 		frac = "CASE WHEN substr(" + c + ", 20, 1) = '.' THEN rpad(split_part(substr(" + c + ", 21), 'Z', 1), 9, '0') ELSE '000000000' END"
-	case "mariadb":
-		frac = "CASE WHEN substr(" + c + ", 20, 1) = '.' THEN rpad(substring_index(substr(" + c + ", 21), 'Z', 1), 9, '0') ELSE '000000000' END"
 	default:
 		frac = "CASE WHEN substr(" + c + ", 20, 1) = '.' THEN substr(substr(" + c + ", 21, instr(substr(" + c + ", 21), 'Z') - 1) || '000000000', 1, 9) ELSE '000000000' END"
-	}
-	if s.dialect.Name() == "mariadb" {
-		return "CONCAT(substr(" + c + ", 1, 19), '.', " + frac + ")"
 	}
 	return "(substr(" + c + ", 1, 19) || '.' || " + frac + ")"
 }
@@ -43,18 +38,6 @@ func (s *Store) systemTimeBucketSQL(field, bucket string) string {
 		switch bucket {
 		case domain.BucketDay, domain.BucketWeek, domain.BucketMonth:
 			return "to_char(date_trunc('" + bucket + "', substr(" + c + ", 1, 19)::timestamp), 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
-		default:
-			return "(" + c + ")"
-		}
-	case "mariadb":
-		d := "CAST(substr(" + c + ", 1, 10) AS DATE)"
-		switch bucket {
-		case domain.BucketDay:
-			return "CONCAT(substr(" + c + ", 1, 10), 'T00:00:00Z')"
-		case domain.BucketWeek:
-			return "CONCAT(DATE_FORMAT(DATE_SUB(" + d + ", INTERVAL WEEKDAY(" + d + ") DAY), '%Y-%m-%d'), 'T00:00:00Z')"
-		case domain.BucketMonth:
-			return "CONCAT(substr(" + c + ", 1, 7), '-01T00:00:00Z')"
 		default:
 			return "(" + c + ")"
 		}

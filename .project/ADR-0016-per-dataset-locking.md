@@ -11,7 +11,7 @@ Every SQL write transaction locked one global row, so independent datasets queue
 ## Decision
 
 - `ports.WithDatasets` declares the datasets a transaction touches.
-- On PostgreSQL and MariaDB a scoped transaction takes the global gate in shared mode and then locks one `fastygo_dataset_locks` row per dataset in sorted order.
+- On PostgreSQL a scoped transaction takes the global gate in shared mode and then locks one `fastygo_dataset_locks` row per dataset in sorted order.
 - An unscoped transaction still takes the global gate exclusively.
 - Store writes scope themselves to their dataset, and `CoreService` scopes its units of work and module actions.
 - Writing a dataset outside the declared scope fails with `ErrValidation`.

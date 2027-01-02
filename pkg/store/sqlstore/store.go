@@ -129,14 +129,6 @@ func (s *Store) upgradeSchema(ctx context.Context) error {
 		switch s.dialect.Name() {
 		case "postgres":
 			_, err = s.db.ExecContext(ctx, "ALTER TABLE fastygo_datasets ADD COLUMN IF NOT EXISTS bindings_json "+column)
-		case "mariadb":
-			_, err = s.db.ExecContext(ctx, "ALTER TABLE fastygo_datasets ADD COLUMN bindings_json LONGTEXT NULL")
-			if err == nil {
-				_, err = s.db.ExecContext(ctx, "UPDATE fastygo_datasets SET bindings_json = '{}' WHERE bindings_json IS NULL")
-			}
-			if err == nil {
-				_, err = s.db.ExecContext(ctx, "ALTER TABLE fastygo_datasets MODIFY bindings_json LONGTEXT NOT NULL")
-			}
 		default:
 			_, err = s.db.ExecContext(ctx, "ALTER TABLE fastygo_datasets ADD COLUMN bindings_json "+column)
 		}
@@ -157,9 +149,6 @@ func (s *Store) upgradeSchema(ctx context.Context) error {
 	switch s.dialect.Name() {
 	case "postgres":
 		insertLock = "INSERT INTO fastygo_transaction_lock (id) VALUES (1) ON CONFLICT DO NOTHING"
-	case "mariadb":
-		createLock += " ENGINE=InnoDB"
-		insertLock = "INSERT IGNORE INTO fastygo_transaction_lock (id) VALUES (1)"
 	}
 	for _, stmt := range []string{createLock, insertLock} {
 		if _, err := s.db.ExecContext(ctx, stmt); err != nil {

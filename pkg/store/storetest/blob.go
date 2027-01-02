@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"math/rand"
-	"strings"
 	"testing"
 
 	"github.com/fastygo/server/pkg/domain"
@@ -61,12 +60,6 @@ func runBlobSuite(t *testing.T, newStore Factory) {
 		big := make([]byte, 40<<20)
 		rand.New(rand.NewSource(1)).Read(big)
 		digest, size, err = bs.PutBlobStream(ctx, bytes.NewReader(big))
-		if err != nil && strings.Contains(err.Error(), "max_allowed_packet") {
-			// MariaDB rejects packets above its max_allowed_packet (16 MiB by default).
-			t.Logf("40 MB blob rejected by server packet limit: %v; retrying with 8 MB", err)
-			big = big[:8<<20]
-			digest, size, err = bs.PutBlobStream(ctx, bytes.NewReader(big))
-		}
 		must(t, err)
 		if size != int64(len(big)) || digest != store.Digest(sha256.Sum256(big)) {
 			t.Fatalf("large put: %s %d", digest, size)

@@ -8,7 +8,7 @@ import (
 
 func (s *Store) rowLocks() bool {
 	n := s.dialect.Name()
-	return n == "postgres" || n == "mariadb"
+	return n == "postgres"
 }
 
 // queueTx runs a job queue operation without the dataset writer lock.
@@ -70,9 +70,6 @@ func (s *Store) adoptJobs(ctx context.Context) error {
 		return err
 	}
 	insert, suffix := "INSERT INTO", " ON CONFLICT (seq) DO NOTHING"
-	if s.dialect.Name() == "mariadb" {
-		insert, suffix = "INSERT IGNORE INTO", ""
-	}
 	_, err = ex.ExecContext(ctx, insert+` fastygo_job_state (seq, attempts, available_at, lease_token, dead, last_error, idem_hash, idem_key)
 		SELECT j.seq, 0, 0, '', 0, '', NULL, '' FROM fastygo_jobs j
 		WHERE NOT EXISTS (SELECT 1 FROM fastygo_job_state s WHERE s.seq = j.seq)`+suffix)

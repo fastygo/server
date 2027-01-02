@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// PoolConfig controls database/sql connection pool limits for server databases (PostgreSQL, MariaDB).
+// PoolConfig controls database/sql connection pool limits for server databases (PostgreSQL).
 type PoolConfig struct {
 	MaxOpenConns    int
 	MaxIdleConns    int
@@ -39,7 +39,7 @@ func ApplyPoolConfig(db *sql.DB, cfg PoolConfig) {
 	}
 }
 
-// Dialect encapsulates the minimal SQL syntax differences across SQLite, PostgreSQL, and MariaDB.
+// Dialect encapsulates the minimal SQL syntax differences across SQLite and PostgreSQL.
 type Dialect interface {
 	Name() string
 	DriverName() string

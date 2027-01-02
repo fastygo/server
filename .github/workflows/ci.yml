@@ -27,20 +27,10 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U test -d fastygo_test"
           --health-interval 5s --health-timeout 5s --health-retries 20
-      mariadb:
-        image: mariadb:11.8
-        env:
-          MARIADB_DATABASE: fastygo_test
-          MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "1"
-        ports: ["3306:3306"]
-        options: >-
-          --health-cmd "healthcheck.sh --connect --innodb_initialized"
-          --health-interval 5s --health-timeout 5s --health-retries 20
     env:
       GOWORK: "off"
       FASTYGO_TEST_ALLOW_TRUNCATE: "1"
       FASTYGO_TEST_POSTGRES_DSN: postgres://test@127.0.0.1:5432/fastygo_test?sslmode=disable
-      FASTYGO_TEST_MARIADB_DSN: mariadb://root@tcp(127.0.0.1:3306)/fastygo_test
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -48,8 +38,8 @@ jobs:
           go-version-file: go.mod
       - name: Live database and concurrency suites
         run: |
-          go test -race -count=1 -v -run 'Live' ./pkg/store/postgres ./pkg/store/mariadb | tee live.log
-          test "$(grep -c '^--- PASS' live.log)" -eq 6
+          go test -race -count=1 -v -run 'Live' ./pkg/store/postgres | tee live.log
+          test "$(grep -c '^--- PASS' live.log)" -eq 3
           rm live.log
       - name: PostgreSQL legacy upgrade and streaming blob memory
         shell: bash

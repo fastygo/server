@@ -18,7 +18,7 @@ When a browser navigates away, it aborts in-flight requests. REST previously rep
 - An authenticator that returns a context error still fails closed; the response contains no authenticator details.
 - A queued full snapshot export whose request ends uses the same mapping instead of the previous 503 response (ADR-0022).
 - Cancellations are logged at debug level and deadlines at info level. Unknown internal errors are now logged at error level. Other internal errors keep their responses: REST 500, and MCP HTTP 200 with JSON-RPC -32000.
-- SQL storage (SQLite, PostgreSQL, MariaDB) preserves database/sql context errors and wraps additional context with `%w`. If a public SQL store operation fails after its context ended and the error does not already identify the context, the store wraps both the context error and the original error. This covers driver interruption errors and `sql.ErrTxDone`. Successful operations remain successful. Memory operations that support cancellation return the context error directly.
+- SQL storage (SQLite, PostgreSQL) preserves database/sql context errors and wraps additional context with `%w`. If a public SQL store operation fails after its context ended and the error does not already identify the context, the store wraps both the context error and the original error. This covers driver interruption errors and `sql.ErrTxDone`. Successful operations remain successful. Memory operations that support cancellation return the context error directly.
 
 ## Consequences
 

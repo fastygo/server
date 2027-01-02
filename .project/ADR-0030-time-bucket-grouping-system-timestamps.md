@@ -8,7 +8,7 @@ Accepted
 
 ADR-0029 added SQL-pushed `Aggregate` and Top-N `ListRecordsQuery`. After `fastygo/core` moved dashboards onto that API, the restricted-role dashboard at 100k rows dropped to 2.83 s / 354 MB, but about 2.3 s and ~350 MB of that came from one trend widget over `createdAt`. `createdAt` and `updatedAt` are system columns of `fastygo_records` (`created_at`, `updated_at`), not Entity v3 data fields, and `AggregateSpec.GroupBy` rejected them, so core fell back to `StreamRecords` and bucketed in Go.
 
-System timestamps are stored as UTC RFC3339Nano text on every SQL driver (SQLite `TEXT`, PostgreSQL `TEXT`, MariaDB `VARCHAR(64)`). RFC3339Nano omits trailing fractional zeros, so raw text order is not chronological (`"...00.5Z" < "...00Z"` because `.` < `Z`).
+System timestamps are stored as UTC RFC3339Nano text on every SQL driver (SQLite `TEXT`, PostgreSQL `TEXT`). RFC3339Nano omits trailing fractional zeros, so raw text order is not chronological (`"...00.5Z" < "...00Z"` because `.` < `Z`).
 
 ## Breaking change relative to d54153f
 
@@ -35,7 +35,7 @@ type AggregateSpec struct {
 }
 ```
 
-The effective grouping keys are the `GroupBy` entries followed by `Groups`. `GroupBy` keeps working unchanged and may itself name `$createdAt`/`$updatedAt` (unbucketed). Buckets are `day`, `week` (ISO week, Monday 00:00 start), and `month`, all in UTC. A bucket value is the canonical RFC3339 UTC start of the bucket, for example `2026-12-28T00:00:00Z`, identical on Memory, SQLite, PostgreSQL, and MariaDB. An unbucketed system timestamp group returns the stored UTC RFC3339Nano value.
+The effective grouping keys are the `GroupBy` entries followed by `Groups`. `GroupBy` keeps working unchanged and may itself name `$createdAt`/`$updatedAt` (unbucketed). Buckets are `day`, `week` (ISO week, Monday 00:00 start), and `month`, all in UTC. A bucket value is the canonical RFC3339 UTC start of the bucket, for example `2026-12-28T00:00:00Z`, identical on Memory, SQLite, and PostgreSQL. An unbucketed system timestamp group returns the stored UTC RFC3339Nano value.
 
 Validation (`domain.ErrValidation`): an unknown bucket; a bucket on any field other than `$createdAt`/`$updatedAt`; duplicate group keys (a `GroupBy` field or a `Groups` alias/field). `OrderBy` may reference group keys, including aliases, and is allowed when only `Groups` is set.
 
@@ -61,7 +61,6 @@ Bare `createdAt` and `updatedAt` are ordinary data fields in predicates, groupin
 
 - SQLite: `substr` on the stored text for day/month; week start via `date(day, '-N days')` with `N = (strftime('%w') + 6) % 7`.
 - PostgreSQL: `date_trunc(bucket, substr(col, 1, 19)::timestamp)` (the stored text is UTC, so no session time zone conversion) and `to_char`.
-- MariaDB: `substr`/`CONCAT` for day/month; week start via `DATE_SUB(day, INTERVAL WEEKDAY(day) DAY)`; `CONCAT` for the sort key because `||` is logical OR.
 
 All computation stays in the database; no rows are loaded into Go memory.
 

@@ -131,7 +131,7 @@ type Unwrapper interface {
 	Unwrap() Store
 }
 
-// Store is the composite persistence contract implemented by memory, sqlite, postgres, and mariadb drivers.
+// Store is the composite persistence contract implemented by memory, sqlite, and postgres drivers.
 type Store interface {
 	DatasetStore
 	RecordStore

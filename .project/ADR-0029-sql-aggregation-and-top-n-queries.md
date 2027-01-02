@@ -24,11 +24,11 @@ Rather than inventing a parallel predicate language, `domain.Filter` is extended
 - Boolean combinators: `OpAnd` (`"and"`) and `OpOr` (`"or"`) using `Children []Filter`, and `OpNot` (`"not"`) using `Child *Filter`.
 - Ergonomic Go constructors (`FilterAnd`, `FilterOr`, `FilterNot`, `FilterEq`, `FilterNe`, `FilterLt`, `FilterLte`, `FilterGt`, `FilterGte`, `FilterIn`, `FilterIsNull`, `FilterContains`, `FilterHasAny`, `FilterRange`).
 - Nesting depth is bounded at 32. All values are bound via parameterized SQL placeholders and all field names are validated against `^[A-Za-z][A-Za-z0-9_-]{0,63}$`.
-- Two-valued `NOT` semantics: in SQL, `OpNot` wraps its child as `NOT COALESCE((child), FALSE)` (PostgreSQL) or `NOT COALESCE((child), 0)` (SQLite/MariaDB), so `NOT (eq)` over `NULL` fields evaluates to `true` identically to Go's `!matchPredicate(child, data)`. `OpNe` retains standard SQL non-null inequality (`NULL` does not match `ne`).
+- Two-valued `NOT` semantics: in SQL, `OpNot` wraps its child as `NOT COALESCE((child), FALSE)` (PostgreSQL) or `NOT COALESCE((child), 0)` (SQLite), so `NOT (eq)` over `NULL` fields evaluates to `true` identically to Go's `!matchPredicate(child, data)`. `OpNe` retains standard SQL non-null inequality (`NULL` does not match `ne`).
 
 ### 2. SQL-Pushed Aggregation (`ports.RecordAggregator`, `CoreService.Aggregate`)
 
-An additive store interface `ports.RecordAggregator` is implemented by `sqlstore.Store` (SQLite, PostgreSQL, MariaDB) and `memory.Store`:
+An additive store interface `ports.RecordAggregator` is implemented by `sqlstore.Store` (SQLite, PostgreSQL) and `memory.Store`:
 
 ```go
 type RecordAggregator interface {
@@ -38,7 +38,7 @@ type RecordAggregator interface {
 
 `(*service.CoreService).Aggregate` enforces dataset RBAC (`CapRecordsRead`), tenant scope, strict tenant mode, Entity v3 field/type validation, and PII capability checks (`CapPIIRead`) across every field referenced in `Where`, `GroupBy`, `Metrics`, and `OrderBy`.
 
-Cross-driver semantics (identical across Memory, SQLite, PostgreSQL 17, and MariaDB):
+Cross-driver semantics (identical across Memory, SQLite, and PostgreSQL 17):
 
 - **Entity v3 validation**: When the dataset carries an Entity v3 model, unknown fields, non-numeric `sum`/`avg` targets, non-ordered `min`/`max` targets, and `json`/`manyToMany` fields in `groupBy` or `orderBy` are rejected with `domain.ErrValidation`.
 - **Tenant isolation**: The tenant predicate from `ctx` is always applied in `WHERE` before filtering, grouping, and metric computation; strict mode returns `domain.ErrTenantUnconfigured`.

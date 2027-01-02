@@ -11,9 +11,10 @@ Built on standard `database/sql` + a single shared `pkg/store/sqlstore` engine w
 - `pkg/store/memory` (`memory://`) — thread-safe in-memory store for unit tests and ephemeral runs
 - `pkg/store/sqlite` (`sqlite:///path/to/data.db`) — pure-Go zero-CGO SQLite (`modernc.org/sqlite`, WAL + `busy_timeout`)
 - `pkg/store/postgres` (`postgres://...`) — PostgreSQL via `pgx/v5/stdlib` (`JSONB`, `BYTEA`, `$1` placeholders)
-- `pkg/store/mariadb` (`mariadb://...` / `mysql://...`) — MariaDB / MySQL via `go-sql-driver/mysql` (`InnoDB`, `utf8mb4`)
 - `pkg/store/migrate` — portable cross-driver migration (`CopyDataset`, `CopyAll`) via versioned `Snapshot` + `FingerprintV3` verification
 - `pkg/store/storetest` — shared contract test suite (`RunContractSuite`) for all drivers
+
+The supported stores are memory, SQLite, and PostgreSQL. See [ADR-0032](./.project/ADR-0032-remove-mariadb.md).
 
 ## Tenant Isolation
 
@@ -82,11 +83,10 @@ See [`.project/README.md`](./.project/README.md) for ADRs and SLOs.
 bash scripts/push-gate.sh
 ```
 
-To run the live contract test suite against PostgreSQL or MariaDB:
+To run the live contract test suite against PostgreSQL:
 
 ```bash
 FASTYGO_TEST_ALLOW_TRUNCATE=1 FASTYGO_TEST_POSTGRES_DSN="postgres://..." go test -race ./pkg/store/postgres
-FASTYGO_TEST_ALLOW_TRUNCATE=1 FASTYGO_TEST_MARIADB_DSN="mariadb://user:pass@tcp(127.0.0.1:3306)/app_test" go test -race ./pkg/store/mariadb
 ```
 
 ## Quickstart
@@ -128,7 +128,7 @@ Unique indexes, including `uniqueWith` and explicitly declared unique indexes, t
 
 ## List filters and streaming export
 
-`records.list` still accepts equality filters as `{"field","value"}`. The same `filters` array may also contain `{"op":"contains","field","value"}` (case-insensitive substring; Unicode lowercasing, without folding U+0451 to U+0435), `{"op":"in","field","values"}`, `{"op":"hasAny","field","values"}` for JSON-array tags, and `{"op":"range","field","from","to"}` (inclusive `from`, exclusive `to`; either bound optional). `{"op":"eq","field","value"}` is accepted as equality. Memory, SQLite, PostgreSQL and MariaDB evaluate these predicates before cursor pagination and keep tenant scope and strict mode. A filter on a PII field, including `contains`, requires `pii.read`, the same capability required to read that field. `(*service.CoreService).StreamRecords` walks matching records in cursor batches of at most 100 and applies the same filters, tenant scope and PII masking as list. See [ADR-0025](./.project/ADR-0025-list-filters-and-streaming-export.md).
+`records.list` still accepts equality filters as `{"field","value"}`. The same `filters` array may also contain `{"op":"contains","field","value"}` (case-insensitive substring; Unicode lowercasing, without folding U+0451 to U+0435), `{"op":"in","field","values"}`, `{"op":"hasAny","field","values"}` for JSON-array tags, and `{"op":"range","field","from","to"}` (inclusive `from`, exclusive `to`; either bound optional). `{"op":"eq","field","value"}` is accepted as equality. Memory, SQLite, PostgreSQL evaluate these predicates before cursor pagination and keep tenant scope and strict mode. A filter on a PII field, including `contains`, requires `pii.read`, the same capability required to read that field. `(*service.CoreService).StreamRecords` walks matching records in cursor batches of at most 100 and applies the same filters, tenant scope and PII masking as list. See [ADR-0025](./.project/ADR-0025-list-filters-and-streaming-export.md).
 
 ## Aggregation and Top-N queries
 
@@ -136,7 +136,7 @@ Unique indexes, including `uniqueWith` and explicitly declared unique indexes, t
 
 - Tenant scope and strict mode apply before filtering, grouping, and sorting.
 - Entity v3 field existence and type rules are validated (`domain.ErrValidation`), and referencing any PII field requires `pii.read` (`domain.ErrForbidden`).
-- Semantics are identical across Memory, SQLite, PostgreSQL, and MariaDB. See [ADR-0029](./.project/ADR-0029-sql-aggregation-and-top-n-queries.md).
+- Semantics are identical across Memory, SQLite, and PostgreSQL. See [ADR-0029](./.project/ADR-0029-sql-aggregation-and-top-n-queries.md).
 
 ### Time buckets on system timestamps
 
