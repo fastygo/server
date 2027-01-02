@@ -28,17 +28,12 @@ func TestParseAndValidateAllowsOptionalSchema(t *testing.T) {
 	}
 }
 
-func TestParsePortableJSON(t *testing.T) {
-	valid := []string{
+func portableJSONCases() (valid, invalid []string) {
+	valid = []string{
 		`{"id":9007199254740991,"title":"\"abc\": 1.0 \ud83c\udf3f","tags":[]}`,
 		`{"neg":-9007199254740991,"zero":0,"ok":true,"nil":null}`,
 	}
-	for _, s := range valid {
-		if _, err := entity.ParsePortableJSON([]byte(s)); err != nil {
-			t.Fatalf("valid JSON rejected (%s): %v", s, err)
-		}
-	}
-	invalid := []string{
+	invalid = []string{
 		`{"a":1,"a":2}`,
 		`{"id":1,"\u0069d":2}`,
 		`{"n":-0}`,
@@ -48,6 +43,16 @@ func TestParsePortableJSON(t *testing.T) {
 		`{"s":"\ud800"}`,
 		`{"s":"\udfff"}`,
 		`{"a":1} {}`,
+	}
+	return valid, invalid
+}
+
+func TestParsePortableJSON(t *testing.T) {
+	valid, invalid := portableJSONCases()
+	for _, s := range valid {
+		if _, err := entity.ParsePortableJSON([]byte(s)); err != nil {
+			t.Fatalf("valid JSON rejected (%s): %v", s, err)
+		}
 	}
 	for _, s := range invalid {
 		if _, err := entity.ParsePortableJSON([]byte(s)); err == nil {

@@ -1,0 +1,2 @@
+# Explicitly allowed incompatible API changes.
+# Add one exact line per change, as reported by scripts/check-api.py.

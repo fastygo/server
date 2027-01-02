@@ -73,9 +73,35 @@ Errors wrapping `context.Canceled`, and errors on a request whose context was ca
 
 Hosts can use `httpapi.ClassifyError(ctx, err)` to obtain the status and `httpapi.WriteError` on their own routes. Errors are logged with `slog.Default()`: cancellations at debug level, deadlines at info level, and unknown internal errors at error level. Use `httpapi.WithLogger` (REST and its embedded MCP handler) or `mcp.WithLogger` to set another logger. See [ADR-0031](./.project/ADR-0031-request-cancellation-and-timeouts.md).
 
-## Architecture & SLOs
+## Architecture decisions
 
-See [`.project/README.md`](./.project/README.md) for ADRs and SLOs.
+See the [ADR index](./.project/README.md) for every architecture decision record with a one-line summary, and the [SLOs](./.project/SLO.md) for service objectives.
+
+## API compatibility
+
+CI compares the exported API of all public packages in the root module with `apidiff`. Internal packages are excluded, and `main` packages export nothing to importers.
+
+The baseline is the highest semantic version among `v0.*` tags reachable from the checked-out commit. If there is no such tag, CI uses the commit SHA in [`.project/api-baseline`](./.project/api-baseline).
+
+To run the check locally:
+
+```sh
+go install golang.org/x/exp/cmd/apidiff@v0.0.0-20261221221335-b60be12c2001
+python3 scripts/check-api.py
+```
+
+Compatible additions pass. An incompatible change fails CI unless it is documented in one of these ways, together with the breaking change:
+
+1. Add a new `.project/ADR-NNNN-*.md` (and list it in the [ADR index](./.project/README.md)) or update an existing ADR to explain the change and the migration.
+2. Add each incompatible change reported by `apidiff` as an exact line to [`.project/api-breaking-changes.allow`](./.project/api-breaking-changes.allow). Every reported change must be listed.
+
+The check considers ADR changes and new allow-list entries accumulated since the baseline, so an approved change continues to pass in later commits. After an approved breaking change, optionally reset the baseline: run `git rev-parse HEAD > .project/api-baseline` in a follow-up commit and remove the old entries from the allow list. Do this only after the approved change is on `main`. Once `v0.*` tags exist, the latest tag replaces this file automatically.
+
+## Verification and security
+
+Short fuzzing runs for 15 seconds per target on every push and pull request; a nightly workflow runs each target for three minutes and uploads failing inputs. Run `python3 scripts/fuzz.py 15s` locally. Commit any minimized failing input under `testdata/fuzz` together with the fix.
+
+CI and the nightly workflow run `go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...`. Fix reachable vulnerabilities by updating dependencies or the Go toolchain.
 
 ## Verification
 

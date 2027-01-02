@@ -193,7 +193,7 @@ func DecodeListQuery(raw []byte) (ListQuery, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	if err := dec.Decode(&in); err != nil {
-		return lq, err
+		return lq, fmt.Errorf("%w: invalid list query: %w", ErrValidation, err)
 	}
 	lq.OrderBy = in.OrderBy
 	lq.Cursor = in.Cursor
@@ -339,6 +339,22 @@ func rawBounds(raw json.RawMessage) ([]string, error) {
 		out = append(out, s)
 	}
 	return out, nil
+}
+
+// MarshalJSON preserves required empty comparison values, which the default
+// encoding would omit and DecodeListQuery would then reject.
+func (f Filter) MarshalJSON() ([]byte, error) {
+	type plain Filter
+	switch f.Op {
+	case OpNe, OpLt, OpLte, OpGt, OpGte, OpContains:
+		if f.Value == "" {
+			return json.Marshal(struct {
+				plain
+				Value string `json:"value"`
+			}{plain: plain(f), Value: f.Value})
+		}
+	}
+	return json.Marshal(plain(f))
 }
 
 // MarshalJSON writes equality filters in the historical shape and other predicates with op.

@@ -37,8 +37,22 @@ func ParsePortableJSON(raw []byte) (any, error) {
 	return val, nil
 }
 
+// maxPortableDepth matches the nesting limit of encoding/json and prevents
+// deeply nested or cyclic input from overflowing the stack.
+const maxPortableDepth = 10000
+
 // CheckPortable verifies that an already-decoded Go value belongs to the Entity v3 portable subset.
 func CheckPortable(v any) error {
+	return checkPortable(v, 0)
+}
+
+func checkPortable(v any, depth int) error {
+	switch v.(type) {
+	case []any, map[string]any:
+		if depth >= maxPortableDepth {
+			return invalid("portable JSON nesting exceeds %d", maxPortableDepth)
+		}
+	}
 	switch x := v.(type) {
 	case nil, bool:
 		return nil
@@ -86,7 +100,7 @@ func CheckPortable(v any) error {
 		return checkSafeInt(n)
 	case []any:
 		for _, item := range x {
-			if err := CheckPortable(item); err != nil {
+			if err := checkPortable(item, depth+1); err != nil {
 				return err
 			}
 		}
@@ -103,7 +117,7 @@ func CheckPortable(v any) error {
 			if !utf8.ValidString(k) {
 				return invalid("invalid UTF-8 key")
 			}
-			if err := CheckPortable(val); err != nil {
+			if err := checkPortable(val, depth+1); err != nil {
 				return err
 			}
 		}
@@ -121,8 +135,9 @@ func checkSafeInt(n int64) error {
 }
 
 type portableParser struct {
-	src string
-	pos int
+	src   string
+	pos   int
+	depth int
 }
 
 func (p *portableParser) skipWS() {
@@ -142,10 +157,21 @@ func (p *portableParser) parseValue() (any, error) {
 		return nil, invalid("unexpected end of JSON")
 	}
 	switch p.src[p.pos] {
-	case '{':
-		return p.parseObject()
-	case '[':
-		return p.parseArray()
+	case '{', '[':
+		if p.depth >= maxPortableDepth {
+			return nil, invalid("portable JSON nesting exceeds %d", maxPortableDepth)
+		}
+		isObject := p.src[p.pos] == '{'
+		p.depth++
+		var v any
+		var err error
+		if isObject {
+			v, err = p.parseObject()
+		} else {
+			v, err = p.parseArray()
+		}
+		p.depth--
+		return v, err
 	case '"':
 		return p.parseString()
 	case 't':
