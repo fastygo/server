@@ -1,43 +1,28 @@
 # Implementation Status — fastygo/server
 
-## Implemented & Tested
-- Core domain model (`Dataset`, `Record`, `Tombstone`, `Snapshot`, `MutationBinding`, `IntakeEnvelope`, `Job`, `Principal`).
-- Entity v3 schema gate with strict field type validation (`string`, `text`, `email`, `url`, `ulid`, `date`, `datetime`, `timestamp`, `relation`, `integer`, `number`, `boolean`, `enum`, `json`) and PII field stripping.
-- `ports.Transactor` (`WithinTx`) on both `memory.Store` and `sqlstore.Store` (covering records, datasets, tombstones, idempotency keys, and `JobQueue` transactional outbox).
-- Ancestry-checked `ApplySnapshot` (rejects stale records in both memory and SQLite/SQL stores) and revision-aware tombstone handling (re-creating a deleted ID survives snapshot restore).
-- Deep `migrate.Verify` checking dataset metadata, record payloads (`Data`), tombstones, idempotency keys, and media blobs.
-- Persisted `MutationBinding`s on `Dataset` and fingerprint-keyed schema cache in `CoreService` (multi-instance safe).
-- Fail-closed online auth on REST (`pkg/httpapi`) and MCP (`pkg/mcp`) when `OfflineMode: false` and `BearerToken == ""`.
-- SQL drivers: pure-Go SQLite (`modernc.org/sqlite`), PostgreSQL (`pgx/v5`) sharing `pkg/store/sqlstore`.
-- Dataset-scoped RBAC (`ScopedPrincipal`, read/write/admin grants) enforced in `CoreService`, REST, and MCP; PII redaction on writes and action results; `AllowedFields` enforced on intake.
-- Secondary and unique record indexes (`ports.IndexStore`) with normalization and partial filters on memory and SQL drivers.
-- Transactional outbox dispatcher (`pkg/outbox`) with leases, idempotency keys, backoff retries, and dead letters.
-- Dataset module mounts (`MountModule`) with schema compatibility checks and write guards against generic CRUD bypass.
-- Keyset pagination and filtered queries (`QueryRecords`, REST query parameters, MCP `records.query`) backed by record indexes.
-- Background job worker (`outbox.Worker`) with signed webhook delivery and dead-job administration.
-- Cross-handle concurrency suite (`storetest.RunConcurrencySuite`) for SQLite, and PostgreSQL; consistent snapshot export.
-- Opt-in 100,000 record load test (`FASTYGO_LOAD_TEST=1 go test -run TestLoad100k -v ./pkg/store/factory`).
-- Contract tests with golden fixtures for Entity v3, REST, OpenAPI, and MCP (`pkg/contract`).
-- Shared architecture map (`docs/architecture.md`) and capability matrix (`docs/capabilities.md`).
-- GitHub Actions CI with live PostgreSQL suites, opt-in load workflow, and cross-repo integration tests (`scripts/integration.sh`).
-- Sync conflict detection: identical replays are no-ops, diverging edits at the same version are rejected and kept in `ports.ConflictStore` (`/datasets/{dataset}/conflicts`).
-- Snapshot imports through `CoreService` validate every record against the active Entity v3 schema inside the import transaction.
-- Monotonic record versions across delete and re-create (`Tombstone.Version`), so re-created IDs propagate through delta sync.
-- `migrate.Verify` compares queued job IDs, topics, payloads, and states instead of only the queue length.
-- `migrate.Verify` compares mutation bindings and tombstone versions.
-- Every store requires the current record version on update; PATCH without a version is rejected.
-- `CoreService.Atomic` fails closed with `ErrTransactionRequired` when the store has no `ports.Transactor`; intake retries recover on non-transactional adapters.
-- Per-dataset write locking on PostgreSQL (`ports.WithDatasets`), with sorted lock order for multi-dataset transactions.
-- Job claims use `FOR UPDATE SKIP LOCKED` on PostgreSQL and do not wait for data writers.
-- Consistent snapshot export through a read-only `REPEATABLE READ` transaction that does not block writers.
-- Opt-in HTTP API and concurrent dataset load tests (`TestLoadHTTP`, `TestLoadConcurrentDatasets`) with results in `docs/performance.md`.
-- Startup check for missing module mounts (`mount.CheckMounts`, `CoreService.MissingMounts`) and opt-in enforcement with `CoreService.RequireMounts`.
-- Causal sync (`domain.MergeRecord`, ADR-0020): record ancestry detects divergent branches at any version, merges edits of different fields, and records same-field and deletion conflicts. `SyncMirror` keeps version-only ordering.
-- Local change cursor (ADR-0021): applied imports of records and tombstones get the next local revision, so delta exports relay them.
-- Migration copies unresolved sync conflicts and record ancestry, and `migrate.Verify` compares both.
-- Full REST snapshot exports are limited to one at a time by default (`httpapi.Config.MaxSnapshotExports`, ADR-0022).
+This table summarizes feature status. The [README](./README.md) describes configuration and usage, [docs/architecture.md](./docs/architecture.md) describes the design, and the [ADR index](./.project/README.md) records the decisions.
 
-- Full Entity v3 record validation conformance (`ParsePortableJSON`, `ValidateRecordMode` for `read`/`create`/`patch`, optional `$schema`, defaults, closed JSON sub-schemas, relation ID and uniqueness checks; ADR-0027).
-
-## Planned / Not Yet Implemented
-- Direct dependency on `go.laravel.com` runtime (standalone binary currently serves pure `net/http`; host apps mount via `pkg/mount`).
+| Feature | Status | References |
+| --- | --- | --- |
+| Library and standalone server; host mounting through `pkg/mount` | Implemented; every host must check module mounts at startup | [ADR-0001](./.project/ADR-0001-agnostic-server-core.md), [ADR-0008](./.project/ADR-0008-module-mounts.md), [ADR-0019](./.project/ADR-0019-mount-startup-check.md) |
+| Domain model and Entity v3 validation, PII stripping, PIM keys | Implemented | [ADR-0002](./.project/ADR-0002-entity-v3-datasets-and-sync.md), [ADR-0024](./.project/ADR-0024-entity-v3-pim-keys.md), [ADR-0027](./.project/ADR-0027-entity-v3-record-conformance.md) |
+| Stores: memory, SQLite, PostgreSQL | Implemented; these are the only supported stores | [ADR-0004](./.project/ADR-0004-sql-storage-and-migration.md), [ADR-0032](./.project/ADR-0032-remove-mariadb.md) |
+| MariaDB and MySQL storage | Removed | [ADR-0032](./.project/ADR-0032-remove-mariadb.md) |
+| Transactions, per-dataset locking, indexes | Implemented | [ADR-0006](./.project/ADR-0006-record-indexes.md), [ADR-0015](./.project/ADR-0015-required-transactions.md), [ADR-0016](./.project/ADR-0016-per-dataset-locking.md) |
+| Tenant isolation and strict tenant mode | Implemented | [ADR-0023](./.project/ADR-0023-tenant-isolation-list-query-mcp-tools-blob-streaming.md), [ADR-0028](./.project/ADR-0028-tenant-isolation-snapshots-sync-ids-chunked-blobs.md) |
+| Dataset-scoped RBAC and pluggable authentication | Implemented; fails closed in online mode | [ADR-0005](./.project/ADR-0005-dataset-rbac.md), [ADR-0026](./.project/ADR-0026-authentication-port.md) |
+| REST API and MCP | Implemented; see [README](./README.md#rest-and-mcp) | [ADR-0003](./.project/ADR-0003-api-mcp-and-capabilities.md), [ADR-0011](./.project/ADR-0011-contract-tests.md), [ADR-0023](./.project/ADR-0023-tenant-isolation-list-query-mcp-tools-blob-streaming.md) |
+| Filtered queries, keyset pagination, streaming record export | Implemented | [ADR-0009](./.project/ADR-0009-paginated-queries.md), [ADR-0025](./.project/ADR-0025-list-filters-and-streaming-export.md) |
+| Aggregation and time buckets | Implemented as a Go-only API; not exposed by built-in REST endpoints or MCP tools | [ADR-0029](./.project/ADR-0029-sql-aggregation-and-top-n-queries.md), [ADR-0030](./.project/ADR-0030-time-bucket-grouping-system-timestamps.md) |
+| Snapshots, tombstones, causal and mirror sync | Implemented | [ADR-0002](./.project/ADR-0002-entity-v3-datasets-and-sync.md), [ADR-0013](./.project/ADR-0013-sync-conflicts.md), [ADR-0014](./.project/ADR-0014-monotonic-record-versions.md), [ADR-0018](./.project/ADR-0018-snapshot-export-isolation.md), [ADR-0020](./.project/ADR-0020-causal-sync.md), [ADR-0021](./.project/ADR-0021-local-change-cursor.md) |
+| Cross-driver migration and verification | Implemented, with the [migration limitations](./AGENTS.md#migration) | [ADR-0004](./.project/ADR-0004-sql-storage-and-migration.md), [ADR-0032](./.project/ADR-0032-remove-mariadb.md) |
+| Transactional outbox, background jobs, webhooks | Implemented | [ADR-0007](./.project/ADR-0007-outbox-dispatcher.md), [ADR-0010](./.project/ADR-0010-job-worker.md), [ADR-0017](./.project/ADR-0017-lock-free-job-claims.md) |
+| Media and chunked blob streaming | Implemented for Go hosts; no built-in HTTP upload endpoint | [ADR-0023](./.project/ADR-0023-tenant-isolation-list-query-mcp-tools-blob-streaming.md), [ADR-0028](./.project/ADR-0028-tenant-isolation-snapshots-sync-ids-chunked-blobs.md), [ADR-0033](./.project/ADR-0033-request-body-limits.md) |
+| Request cancellation and timeouts | Implemented | [ADR-0031](./.project/ADR-0031-request-cancellation-and-timeouts.md) |
+| Request body limits, progress-based read deadlines, snapshot concurrency limits | Implemented | [ADR-0022](./.project/ADR-0022-snapshot-export-limit.md), [ADR-0033](./.project/ADR-0033-request-body-limits.md) |
+| Filter and JSON nesting limits | Implemented | [ADR-0025](./.project/ADR-0025-list-filters-and-streaming-export.md) |
+| Public `pkg/requestbody` | Implemented for reuse by host applications | [ADR-0033](./.project/ADR-0033-request-body-limits.md) |
+| Contract tests, cross-repository integration, load tests | Implemented | [ADR-0011](./.project/ADR-0011-contract-tests.md), [ADR-0012](./.project/ADR-0012-ci-and-integration.md) |
+| CI gates: fuzzing, `govulncheck`, `apidiff` | Implemented; see [verification](./README.md#verification-and-security) and [API compatibility](./README.md#api-compatibility) | [ADR-0012](./.project/ADR-0012-ci-and-integration.md) |
+| Direct dependency on `go.laravel.com` or `fastygo/auth` | Not planned; hosts mount this server and provide authentication adapters | [ADR-0026](./.project/ADR-0026-authentication-port.md) |
+| UI, HTML templates, hardcoded domain collections | Not planned; see [non-goals](./.project/README.md#non-goals) | [ADR-0001](./.project/ADR-0001-agnostic-server-core.md) |

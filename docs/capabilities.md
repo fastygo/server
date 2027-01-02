@@ -5,7 +5,7 @@
 | Feature | server | cms | crm |
 | --- | --- | --- | --- |
 | Entity v3 schema validation | Yes | Uses core | Uses core |
-| Generic CRUD over REST and MCP | Yes | Uses core | Uses core |
+| Record CRUD (full CRUD over REST; list, query, and create with built-in MCP tools) | Yes | Uses core | Uses core |
 | Dataset-scoped RBAC and PII redaction | Yes | Inherits | Inherits |
 | Transactional writes | Yes | Required | Required |
 | Idempotent intake | Yes | No | Uses core |

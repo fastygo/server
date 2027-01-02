@@ -2,6 +2,8 @@
 set -euo pipefail
 echo "==> English-only check"
 bash scripts/check-english.sh
+echo "==> Documentation check"
+python3 scripts/check-docs.py
 echo "==> go vet"
 go vet ./...
 echo "==> go test -race -cover"

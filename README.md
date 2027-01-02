@@ -4,6 +4,25 @@ Headless, client-agnostic Go server core built for **Laravel Go + Entity v3 (`ur
 
 Zero UI, zero hardcoded domain collections. Importable as a Go library (embedded in SSR starters, `fastygo/cms`, or `fastygo/crm`) or runnable as a standalone single binary.
 
+## Go version
+
+The minimum supported version, declared in [go.mod](./go.mod), is **Go 1.26.0** because the dependencies require it:
+
+- `modernc.org/sqlite` v1.64.0, the SQLite driver, and its dependencies `modernc.org/libc` v1.83.6 and `golang.org/x/sys` v0.51.0 declare `go 1.26.0`.
+- `golang.org/x/sync` v0.25.0 and `golang.org/x/text` v0.45.0, indirect dependencies of the module, also declare `go 1.26.0`. The PostgreSQL driver `github.com/jackc/pgx/v5` v5.14.1 itself requires Go 1.25.0.
+
+The server's own production code needs Go 1.23 (`maps.Keys`, `slices.Sorted`), and its tests need Go 1.24 (`slog.DiscardHandler`). HTTP read deadlines use `http.ResponseController`, available since Go 1.20.
+
+The `toolchain go1.27.5` line selects a consistent toolchain for development and the main CI gates. It applies only when this repository is the main module and does not raise the minimum version for consumers. The [CI workflow](./.github/workflows/ci.yml) builds and tests on both the minimum version and the latest stable Go.
+
+See [IMPLEMENTATION_STATUS.md](./IMPLEMENTATION_STATUS.md) for a short feature status table.
+
+## REST and MCP
+
+The REST API is served under `/api/v1` by default; the standalone binary changes this prefix with `-base-path`. It covers datasets and schemas, record CRUD, indexes, snapshot export and import, sync conflicts, mutation intake, module actions, and dead jobs. The protected endpoint `GET /api/v1/openapi.yaml` serves the OpenAPI description. Health and readiness checks are available at `/healthz` and `/readyz`.
+
+`POST /mcp` exposes MCP over JSON-RPC 2.0. The built-in tools are `datasets.list`, `records.list`, `records.query`, and `records.create`; modules and hosts can add tools. Media blobs and aggregation are available through the Go API only. See [ADR-0003](./.project/ADR-0003-api-mcp-and-capabilities.md) and the [capability matrix](./docs/capabilities.md).
+
 ## Storage Drivers & Cross-DB Migration
 
 Built on standard `database/sql` + a single shared `pkg/store/sqlstore` engine with thin SQL dialects:
@@ -11,7 +30,7 @@ Built on standard `database/sql` + a single shared `pkg/store/sqlstore` engine w
 - `pkg/store/memory` (`memory://`) — thread-safe in-memory store for unit tests and ephemeral runs
 - `pkg/store/sqlite` (`sqlite:///path/to/data.db`) — pure-Go zero-CGO SQLite (`modernc.org/sqlite`, WAL + `busy_timeout`)
 - `pkg/store/postgres` (`postgres://...`) — PostgreSQL via `pgx/v5/stdlib` (`JSONB`, `BYTEA`, `$1` placeholders)
-- `pkg/store/migrate` — portable cross-driver migration (`CopyDataset`, `CopyAll`) via versioned `Snapshot` + `FingerprintV3` verification
+- `pkg/store/migrate` — portable cross-driver migration (`CopyDataset`, `CopyAll`, `CopyAllWithOptions`, `Verify`) via versioned snapshots; see [AGENTS.md](./AGENTS.md#migration) for migration coverage and limitations
 - `pkg/store/storetest` — shared contract test suite (`RunContractSuite`) for all drivers
 
 The supported stores are memory, SQLite, and PostgreSQL. See [ADR-0032](./.project/ADR-0032-remove-mariadb.md).
@@ -200,6 +219,8 @@ Short fuzzing runs for 15 seconds per target on every push and pull request; a n
 
 CI and the nightly workflow run `go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...`. Fix reachable vulnerabilities by updating dependencies or the Go toolchain.
 
+`python3 scripts/check-docs.py`, also part of the push gate, checks that the [ADR index](./.project/README.md) matches the ADR files and that local links in Markdown files point to existing files.
+
 ## Verification
 
 ```bash
@@ -247,7 +268,7 @@ if err != nil {
 }
 ```
 
-Without this option, `httpapi.StaticTokens(cfg)` provides the existing static bearer-token behavior, including the standalone binary. No credentials (`domain.ErrUnauthenticated`) and invalid credentials (`domain.ErrInvalidCredentials`) return 401; an authenticated but forbidden caller (`domain.ErrForbidden`) returns 403. Authentication error responses do not reveal which check failed. The `fastygo/auth` guard will implement `httpapi.Authenticator`; the server does not depend on `fastygo/auth` or `go.laravel.com`. See [ADR-0026](./.project/ADR-0026-authentication-port.md).
+Without this option, `httpapi.StaticTokens(cfg)` provides the existing static bearer-token behavior, including the standalone binary. No credentials (`domain.ErrUnauthenticated`) and invalid credentials (`domain.ErrInvalidCredentials`) return 401; an authenticated but forbidden caller (`domain.ErrForbidden`) returns 403. Authentication error responses do not reveal which check failed. The `fastygo/auth` `TokenGuard` implements `httpapi.Authenticator`; the server does not depend on `fastygo/auth` or `go.laravel.com`. See [ADR-0026](./.project/ADR-0026-authentication-port.md).
 
 ### Entity v3 PIM keys
 
@@ -265,6 +286,7 @@ Unique indexes, including `uniqueWith` and explicitly declared unique indexes, t
 
 - Tenant scope and strict mode apply before filtering, grouping, and sorting.
 - Entity v3 field existence and type rules are validated (`domain.ErrValidation`), and referencing any PII field requires `pii.read` (`domain.ErrForbidden`).
+- Aggregation is available only through the Go API. There is no built-in REST aggregation endpoint or MCP aggregation tool.
 - Semantics are identical across Memory, SQLite, and PostgreSQL. See [ADR-0029](./.project/ADR-0029-sql-aggregation-and-top-n-queries.md).
 
 ### Time buckets on system timestamps

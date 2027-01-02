@@ -94,3 +94,54 @@ jobs:
           go-version-file: go.mod
       - name: Fuzz parsers for 15 seconds per target
         run: python3 scripts/fuzz.py 15s 3
+
+  go-versions:
+    name: Go ${{ matrix.go }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        go: [minimum, stable]
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: test
+          POSTGRES_DB: fastygo_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U test -d fastygo_test"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      GOWORK: "off"
+      FASTYGO_TEST_ALLOW_TRUNCATE: "1"
+      FASTYGO_TEST_POSTGRES_DSN: postgres://test@127.0.0.1:5432/fastygo_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+      - name: Select Go version
+        id: go
+        env:
+          CHOICE: ${{ matrix.go }}
+        run: |
+          if [ "$CHOICE" = minimum ]; then
+            version=$(awk '$1 == "go" { print $2; exit }' go.mod)
+            test -n "$version"
+          else
+            version=stable
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ steps.go.outputs.version }}
+          check-latest: true
+          cache-dependency-path: go.sum
+      - name: Build and test
+        env:
+          GOTOOLCHAIN: local
+        run: |
+          go version
+          go build ./...
+          go vet -stdversion ./...
+          go test -race ./...

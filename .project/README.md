@@ -1,6 +1,6 @@
 # .project — fastygo/server
 
-Architecture Decision Records (ADRs) and Service Level Objectives (SLOs) for `fastygo/server`: the headless, client-agnostic server core built on Laravel Go (`fastygo/framework`), Entity v3 (`fastygo/entity`), HTTP REST API, MCP (JSON-RPC 2.0), and schema-driven runtime primitives.
+Architecture Decision Records (ADRs) and Service Level Objectives (SLOs) for `fastygo/server`: the headless, client-agnostic server core built on the Go standard library, Entity v3 (`fastygo/entity`), HTTP REST API, MCP (JSON-RPC 2.0), and schema-driven runtime primitives.
 
 ## Index
 
