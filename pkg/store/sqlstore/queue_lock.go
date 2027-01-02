@@ -69,10 +69,9 @@ func (s *Store) adoptJobs(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	insert, suffix := "INSERT INTO", " ON CONFLICT (seq) DO NOTHING"
-	_, err = ex.ExecContext(ctx, insert+` fastygo_job_state (seq, attempts, available_at, lease_token, dead, last_error, idem_hash, idem_key)
+	_, err = ex.ExecContext(ctx, `INSERT INTO fastygo_job_state (seq, attempts, available_at, lease_token, dead, last_error, idem_hash, idem_key)
 		SELECT j.seq, 0, 0, '', 0, '', NULL, '' FROM fastygo_jobs j
-		WHERE NOT EXISTS (SELECT 1 FROM fastygo_job_state s WHERE s.seq = j.seq)`+suffix)
+		WHERE NOT EXISTS (SELECT 1 FROM fastygo_job_state s WHERE s.seq = j.seq) ON CONFLICT (seq) DO NOTHING`)
 	return err
 }
 

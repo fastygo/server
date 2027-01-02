@@ -9,12 +9,12 @@ import (
 // extTable renders a portable CREATE TABLE statement.
 // Placeholders: {id} identifier, {key} hash key, {text} long text, {int} integer.
 func (s *Store) extTable(name, body string) string {
-	id, key, text, integer := "TEXT", "TEXT", "TEXT", "INTEGER"
+	integer := "INTEGER"
 	switch s.dialect.Name() {
 	case "postgres":
 		integer = "BIGINT"
 	}
-	r := strings.NewReplacer("{id}", id, "{key}", key, "{text}", text, "{int}", integer)
+	r := strings.NewReplacer("{id}", "TEXT", "{key}", "TEXT", "{text}", "TEXT", "{int}", integer)
 	return "CREATE TABLE IF NOT EXISTS " + name + " (" + r.Replace(body) + ")"
 }
 

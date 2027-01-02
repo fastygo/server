@@ -25,3 +25,5 @@ The supported stores are:
 `sqlstore.Dialect` remains an extension interface. It keeps the SQLite and PostgreSQL drivers in separate packages, so importing one driver does not import the other, and it is part of the public `sqlstore.New` API. Replacing it would break that API without removing the SQL differences between the two remaining drivers.
 
 This supersedes the MariaDB parts of ADR-0004.
+
+Internal SQL generation no longer carries the removed driver's constant fragments or collation cleanup. The public API of the remaining packages is unchanged.

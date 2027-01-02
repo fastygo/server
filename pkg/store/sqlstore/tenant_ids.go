@@ -46,13 +46,12 @@ func (s *Store) addColumn(ctx context.Context, table, column, typ string) error 
 // upgradeTenantIDs adds public IDs and tenant keys and the remembered tenant
 // field of each collection. Existing rows keep their IDs as public IDs.
 func (s *Store) upgradeTenantIDs(ctx context.Context) error {
-	text := "TEXT"
 	for _, table := range []string{"fastygo_records", "fastygo_tombstones"} {
 		fresh := !s.hasColumn(ctx, table, "public_id")
-		if err := s.addColumn(ctx, table, "public_id", text+" NULL"); err != nil {
+		if err := s.addColumn(ctx, table, "public_id", "TEXT NULL"); err != nil {
 			return err
 		}
-		if err := s.addColumn(ctx, table, "tenant_key", text+" NOT NULL DEFAULT ''"); err != nil {
+		if err := s.addColumn(ctx, table, "tenant_key", "TEXT NOT NULL DEFAULT ''"); err != nil {
 			return err
 		}
 		if fresh {
