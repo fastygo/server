@@ -16,6 +16,7 @@ const (
 	PayloadTooLarge         = "payload_too_large"
 	RequestBodyTimeout      = "request_body_timeout"
 	BodyDeadlineUnsupported = "body_deadline_unsupported"
+	WritePaused             = "write_paused"
 )
 
 // ErrBodyDeadlineUnsupported indicates that the ResponseWriter cannot set read deadlines.
@@ -65,6 +66,8 @@ func Classify(ctx context.Context, err error) int {
 		return ClientClosed
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(ctxErr, context.DeadlineExceeded):
 		return http.StatusGatewayTimeout
+	case errors.Is(err, domain.ErrWritePaused):
+		return http.StatusServiceUnavailable
 	}
 	return http.StatusInternalServerError
 }

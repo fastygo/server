@@ -27,7 +27,7 @@ func (s *Store) upgradeTombstones(ctx context.Context) error {
 	case "postgres":
 		stmt = "ALTER TABLE fastygo_tombstones ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 0"
 	}
-	if _, err := s.db.ExecContext(ctx, stmt); err != nil && !has() {
+	if _, err := s.migrationExec(ctx, stmt); err != nil && !has() {
 		return fmt.Errorf("sqlstore(%s) upgrade tombstones: %w", s.dialect.Name(), err)
 	}
 	return nil
@@ -52,7 +52,7 @@ func (s *Store) upgradeTombstoneData(ctx context.Context) error {
 	case "postgres":
 		stmt = "ALTER TABLE fastygo_tombstones ADD COLUMN IF NOT EXISTS data_json TEXT NULL"
 	}
-	if _, err := s.db.ExecContext(ctx, stmt); err != nil && !has() {
+	if _, err := s.migrationExec(ctx, stmt); err != nil && !has() {
 		return fmt.Errorf("sqlstore(%s) upgrade tombstone data: %w", s.dialect.Name(), err)
 	}
 	return nil

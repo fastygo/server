@@ -31,3 +31,39 @@ jobs:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
       - run: bash server/scripts/integration.sh
+
+  write-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: test
+          POSTGRES_DB: fastygo_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U test -d fastygo_test"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      GOWORK: "off"
+      FASTYGO_TEST_ALLOW_TRUNCATE: "1"
+      FASTYGO_TEST_POSTGRES_DSN: postgres://test@127.0.0.1:5432/fastygo_test?sslmode=disable
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: server
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: Write gate coverage and concurrency on SQLite and PostgreSQL
+        shell: bash
+        run: |
+          go test -race -count=1 -v -run '^Test(SQLite|Postgres)WriteGate(Coverage|Concurrency)$' ./pkg/store/sqlite ./pkg/store/postgres | tee write-gate.log
+          test "$(grep -cE '^--- PASS: Test(SQLite|Postgres)WriteGate(Coverage|Concurrency) ' write-gate.log)" -eq 4
+          rm write-gate.log

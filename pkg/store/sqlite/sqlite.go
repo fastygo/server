@@ -7,6 +7,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"github.com/fastygo/server/internal/storeinit"
 	"github.com/fastygo/server/pkg/store/sqlstore"
 )
 
@@ -120,6 +121,16 @@ func (Dialect) IsUniqueViolation(err error) bool {
 
 // Open opens a pure-Go SQLite database, enables WAL and busy_timeout, and runs schema migrations.
 func Open(ctx context.Context, dsn string) (*sqlstore.Store, error) {
+	return open(ctx, dsn, false, nil)
+}
+
+// OpenWithOptions is like Open and applies opts, such as sqlstore.WithWriteGate,
+// before enabling WAL and running schema migrations.
+func OpenWithOptions(ctx context.Context, dsn string, opts ...sqlstore.Option) (*sqlstore.Store, error) {
+	return open(ctx, dsn, true, opts)
+}
+
+func open(ctx context.Context, dsn string, withOptions bool, opts []sqlstore.Option) (*sqlstore.Store, error) {
 	if strings.TrimSpace(dsn) == "" {
 		dsn = ":memory:"
 	}
@@ -133,9 +144,21 @@ func Open(ctx context.Context, dsn string) (*sqlstore.Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	if !strings.Contains(dsn, ":memory:") {
-		_, _ = db.ExecContext(ctx, `PRAGMA journal_mode = WAL;`)
+	wal := func(ctx context.Context) error {
+		if !strings.Contains(dsn, ":memory:") {
+			_, _ = db.ExecContext(ctx, `PRAGMA journal_mode = WAL;`)
+		}
+		return nil
 	}
+	if withOptions {
+		st, err := sqlstore.NewWithOptions(storeinit.WithPrelude(ctx, wal), db, Dialect{}, opts...)
+		if err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+		return st, nil
+	}
+	_ = wal(ctx)
 	st, err := sqlstore.New(ctx, db, Dialect{})
 	if err != nil {
 		_ = db.Close()

@@ -48,6 +48,12 @@ jobs:
           go test -race -count=1 -v -run '^TestPostgres(TenantUpgrade|BlobStreamingMemory)$' ./pkg/store/postgres | tee postgres-upgrade.log
           test "$(grep -cE '^--- PASS: TestPostgres(TenantUpgrade|BlobStreamingMemory) ' postgres-upgrade.log)" -eq 2
           rm postgres-upgrade.log
+      - name: PostgreSQL write gate
+        shell: bash
+        run: |
+          go test -race -count=1 -v -run '^TestPostgresWriteGate(Coverage|Concurrency)$' ./pkg/store/postgres | tee write-gate.log
+          test "$(grep -cE '^--- PASS: TestPostgresWriteGate(Coverage|Concurrency) ' write-gate.log)" -eq 2
+          rm write-gate.log
       - name: Push gate
         run: bash scripts/push-gate.sh
 

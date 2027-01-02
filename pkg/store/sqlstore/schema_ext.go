@@ -20,7 +20,7 @@ func (s *Store) extTable(name, body string) string {
 
 func (s *Store) execAll(ctx context.Context, stmts ...string) error {
 	for _, stmt := range stmts {
-		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
+		if _, err := s.migrationExec(ctx, stmt); err != nil {
 			return fmt.Errorf("sqlstore(%s) schema extension: %w", s.dialect.Name(), err)
 		}
 	}

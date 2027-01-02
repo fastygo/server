@@ -13,6 +13,7 @@ var (
 	ErrTransactionRequired = errors.New("server: store does not support transactions")
 	ErrTenantUnconfigured  = errors.New("server: collection has no tenant configuration")
 	ErrBlobTooLarge        = errors.New("server: blob exceeds the maximum size")
+	ErrWritePaused         = errors.New("server: writes are temporarily paused")
 )
 
 var (

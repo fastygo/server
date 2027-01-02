@@ -117,15 +117,12 @@ func (s *Store) blobTx(ctx context.Context, fn func(context.Context) error) erro
 	if inTx(ctx) {
 		return fn(ctx)
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := fn(context.WithValue(ctx, txKey{}, tx)); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.writeTx(ctx, nil, func(ctx context.Context, tx *sql.Tx) error {
+		if err := fn(context.WithValue(ctx, txKey{}, tx)); err != nil {
+			return err
+		}
+		return tx.Commit()
+	})
 }
 
 func (s *Store) chunkCount(ctx context.Context, digest string) (int, error) {

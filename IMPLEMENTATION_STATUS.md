@@ -9,6 +9,7 @@ This table summarizes feature status. The [README](./README.md) describes config
 | Stores: memory, SQLite, PostgreSQL | Implemented; these are the only supported stores | [ADR-0004](./.project/ADR-0004-sql-storage-and-migration.md), [ADR-0032](./.project/ADR-0032-remove-mariadb.md) |
 | MariaDB and MySQL storage | Removed | [ADR-0032](./.project/ADR-0032-remove-mariadb.md) |
 | Transactions, per-dataset locking, indexes | Implemented | [ADR-0006](./.project/ADR-0006-record-indexes.md), [ADR-0015](./.project/ADR-0015-required-transactions.md), [ADR-0016](./.project/ADR-0016-per-dataset-locking.md) |
+| Optional SQL write gate for consistent backups | Implemented for SQLite and PostgreSQL | [ADR-0034](./.project/ADR-0034-sql-write-gate.md) |
 | Tenant isolation and strict tenant mode | Implemented | [ADR-0023](./.project/ADR-0023-tenant-isolation-list-query-mcp-tools-blob-streaming.md), [ADR-0028](./.project/ADR-0028-tenant-isolation-snapshots-sync-ids-chunked-blobs.md) |
 | Dataset-scoped RBAC and pluggable authentication | Implemented; fails closed in online mode | [ADR-0005](./.project/ADR-0005-dataset-rbac.md), [ADR-0026](./.project/ADR-0026-authentication-port.md) |
 | REST API and MCP | Implemented; see [README](./README.md#rest-and-mcp) | [ADR-0003](./.project/ADR-0003-api-mcp-and-capabilities.md), [ADR-0011](./.project/ADR-0011-contract-tests.md), [ADR-0023](./.project/ADR-0023-tenant-isolation-list-query-mcp-tools-blob-streaming.md) |

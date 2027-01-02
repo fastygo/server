@@ -37,6 +37,7 @@ const (
 	CodePayloadTooLarge    = -32013
 	CodeDeadlineExceeded   = -32054
 	CodeRequestBodyTimeout = -32048
+	CodeWritePaused        = -32053
 )
 
 // DefaultMaxRequestBytes is the default MCP request body limit (1 MiB).
@@ -91,6 +92,12 @@ type rpcError struct {
 // toolError maps a service error to a JSON-RPC error.
 func toolError(err error) *rpcError {
 	e := &rpcError{Code: -32000, Message: err.Error(), cause: err}
+	if errors.Is(err, domain.ErrWritePaused) && requesterr.Classify(nil, err) == http.StatusServiceUnavailable {
+		e.Code = CodeWritePaused
+		e.Message = requesterr.WritePaused
+		e.Data = map[string]string{"reason": requesterr.WritePaused}
+		return e
+	}
 	if errors.Is(err, domain.ErrTenantUnconfigured) {
 		e.Data = map[string]string{"reason": "tenant_unconfigured"}
 	}
@@ -267,6 +274,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if requesterr.Context(code) {
 				h.writeContextError(w, r, req.ID, rpcErr.cause)
 				return
+			}
+			if code == http.StatusServiceUnavailable && errors.Is(rpcErr.cause, domain.ErrWritePaused) {
+				w.Header().Set("Retry-After", "1")
 			}
 			requesterr.Log(r.Context(), h.logger, "mcp", code, rpcErr.cause)
 		}

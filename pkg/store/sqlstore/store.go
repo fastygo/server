@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/fastygo/server/internal/storeinit"
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/ports"
 )
@@ -31,9 +32,10 @@ type sqlExecer interface {
 
 // Store implements all fastygo/server persistence ports over standard database/sql + Dialect.
 type Store struct {
-	db      *sql.DB
-	dialect Dialect
-	maxBlob atomic.Int64
+	db        *sql.DB
+	dialect   Dialect
+	maxBlob   atomic.Int64
+	writeGate WriteGate
 }
 
 // New creates a Store and applies idempotent DDL migrations for the dialect.
@@ -66,11 +68,12 @@ func (s *Store) WithinTx(ctx context.Context, fn func(txCtx context.Context) err
 	if inTx(ctx) {
 		return fn(ctx)
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
+	return s.writeTx(ctx, nil, func(ctx context.Context, tx *sql.Tx) error {
+		return s.withinTx(ctx, tx, fn)
+	})
+}
+
+func (s *Store) withinTx(ctx context.Context, tx *sql.Tx, fn func(context.Context) error) error {
 	scope := ports.DatasetScope(ctx)
 	if err := s.lockWriters(ctx, tx, scope); err != nil {
 		return err
@@ -86,6 +89,15 @@ func (s *Store) WithinTx(ctx context.Context, fn func(txCtx context.Context) err
 }
 
 func (s *Store) conn(ctx context.Context) sqlExecer {
+	if s.writeGate != nil {
+		var ex sqlExecer = s.db
+		if tx, ok := ctx.Value(txKey{}).(*sql.Tx); ok && tx != nil {
+			ex = tx
+		}
+		readOnly, _ := ctx.Value(readOnlyTxKey{}).(bool)
+		l := activeLease(ctx)
+		return guardedConnection{sqlExecer: ex, store: s, allowed: !readOnly && l != nil && l.store == s, lease: l}
+	}
 	if tx, ok := ctx.Value(txKey{}).(*sql.Tx); ok && tx != nil {
 		return tx
 	}
@@ -96,8 +108,29 @@ func (s *Store) conn(ctx context.Context) sqlExecer {
 func (s *Store) Migrate(ctx context.Context) (contextResultErr error) {
 	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
 
+	if s.writeGate == nil {
+		return s.migrate(ctx)
+	}
+	// A migration called from an active transaction keeps using that transaction's gate entry.
+	if inTx(ctx) {
+		if l := activeLease(ctx); l == nil || l.store != s {
+			return &WriteGateError{Err: errors.New("migration outside write gate")}
+		}
+		return s.migrate(ctx)
+	}
+	return s.withWrite(ctx, func(ctx context.Context) error {
+		if prelude := storeinit.Prelude(ctx); prelude != nil {
+			if err := prelude(ctx); err != nil {
+				return err
+			}
+		}
+		return s.migrate(ctx)
+	})
+}
+
+func (s *Store) migrate(ctx context.Context) error {
 	for i, stmt := range s.dialect.DDL() {
-		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
+		if _, err := s.migrationExec(ctx, stmt); err != nil {
 			return fmt.Errorf("sqlstore(%s) migrate step %d: %w", s.dialect.Name(), i+1, err)
 		}
 	}
@@ -128,9 +161,9 @@ func (s *Store) upgradeSchema(ctx context.Context) error {
 		column := "TEXT NOT NULL DEFAULT '{}'"
 		switch s.dialect.Name() {
 		case "postgres":
-			_, err = s.db.ExecContext(ctx, "ALTER TABLE fastygo_datasets ADD COLUMN IF NOT EXISTS bindings_json "+column)
+			_, err = s.migrationExec(ctx, "ALTER TABLE fastygo_datasets ADD COLUMN IF NOT EXISTS bindings_json "+column)
 		default:
-			_, err = s.db.ExecContext(ctx, "ALTER TABLE fastygo_datasets ADD COLUMN bindings_json "+column)
+			_, err = s.migrationExec(ctx, "ALTER TABLE fastygo_datasets ADD COLUMN bindings_json "+column)
 		}
 		if err != nil {
 			// Another instance may have completed the same upgrade concurrently.
@@ -151,7 +184,7 @@ func (s *Store) upgradeSchema(ctx context.Context) error {
 		insertLock = "INSERT INTO fastygo_transaction_lock (id) VALUES (1) ON CONFLICT DO NOTHING"
 	}
 	for _, stmt := range []string{createLock, insertLock} {
-		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
+		if _, err := s.migrationExec(ctx, stmt); err != nil {
 			return fmt.Errorf("sqlstore(%s) transaction lock: %w", s.dialect.Name(), err)
 		}
 	}
@@ -584,7 +617,7 @@ func (s *Store) RecordIdempotency(ctx context.Context, datasetID, key, recordID 
 	defer func(original context.Context) { contextResultErr = preserveContextError(original, contextResultErr) }(ctx)
 
 	ex := s.conn(ctx)
-	res, err := ex.ExecContext(ctx, s.q(s.dialect.InsertIdempotencyIgnoreSQL()), datasetID, key, recordID)
+	res, err := s.writeExec(ctx, s.q(s.dialect.InsertIdempotencyIgnoreSQL()), datasetID, key, recordID)
 	if err != nil {
 		return "", false, err
 	}
@@ -620,7 +653,11 @@ func (s *Store) ExportSnapshot(ctx context.Context, datasetID string, sinceRevis
 		return domain.Snapshot{}, err
 	}
 	defer tx.Rollback()
-	return s.exportSnapshot(context.WithValue(ctx, txKey{}, tx), datasetID, sinceRevision)
+	readCtx := context.WithValue(ctx, txKey{}, tx)
+	if s.writeGate != nil {
+		readCtx = context.WithValue(readCtx, readOnlyTxKey{}, true)
+	}
+	return s.exportSnapshot(readCtx, datasetID, sinceRevision)
 }
 
 func (s *Store) exportSnapshot(ctx context.Context, datasetID string, sinceRevision int64) (domain.Snapshot, error) {

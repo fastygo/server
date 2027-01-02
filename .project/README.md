@@ -39,6 +39,7 @@ Architecture Decision Records (ADRs) and Service Level Objectives (SLOs) for `fa
 | [ADR-0031: Request Cancellation and Timeouts](./ADR-0031-request-cancellation-and-timeouts.md) | Distinguishes canceled requests from timeouts in REST and MCP. |
 | [ADR-0032: Remove MariaDB Support](./ADR-0032-remove-mariadb.md) | Removes MariaDB support before freeze; the supported stores are memory, SQLite, and PostgreSQL. |
 | [ADR-0033: Request Body Limits](./ADR-0033-request-body-limits.md) | Limits REST, MCP, and snapshot request bodies and concurrent snapshot imports; constructors reject invalid limits. |
+| [ADR-0034: SQL Write Gate for Consistent Backups](./ADR-0034-sql-write-gate.md) | Pauses writes on SQLite and PostgreSQL stores through an optional gate while reads continue. |
 
 See also [Service Level Objectives & Verification Gates](./SLO.md).
 

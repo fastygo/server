@@ -27,7 +27,7 @@ func (s *Store) upgradeEmptyIndexes(ctx context.Context) error {
 	if err != nil || done {
 		return err
 	}
-	return s.WithinTx(ctx, func(ctx context.Context) error {
+	return s.migrationTx(ctx, func(ctx context.Context) error {
 		done, err := s.emptyIndexMigrationDone(ctx)
 		if err != nil || done {
 			return err

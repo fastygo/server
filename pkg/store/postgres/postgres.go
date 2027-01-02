@@ -130,6 +130,21 @@ func Open(ctx context.Context, dsn string) (*sqlstore.Store, error) {
 
 // OpenWithPool connects to PostgreSQL with explicit connection pool limits.
 func OpenWithPool(ctx context.Context, dsn string, pool sqlstore.PoolConfig) (*sqlstore.Store, error) {
+	return open(ctx, dsn, pool, false, nil)
+}
+
+// OpenWithOptions is like Open and applies opts, such as sqlstore.WithWriteGate,
+// before running schema migrations.
+func OpenWithOptions(ctx context.Context, dsn string, opts ...sqlstore.Option) (*sqlstore.Store, error) {
+	return OpenWithPoolOptions(ctx, dsn, sqlstore.DefaultPoolConfig(), opts...)
+}
+
+// OpenWithPoolOptions is like OpenWithPool and applies opts before running schema migrations.
+func OpenWithPoolOptions(ctx context.Context, dsn string, pool sqlstore.PoolConfig, opts ...sqlstore.Option) (*sqlstore.Store, error) {
+	return open(ctx, dsn, pool, true, opts)
+}
+
+func open(ctx context.Context, dsn string, pool sqlstore.PoolConfig, withOptions bool, opts []sqlstore.Option) (*sqlstore.Store, error) {
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		return nil, err
@@ -139,7 +154,12 @@ func OpenWithPool(ctx context.Context, dsn string, pool sqlstore.PoolConfig) (*s
 		_ = db.Close()
 		return nil, err
 	}
-	st, err := sqlstore.New(ctx, db, Dialect{})
+	var st *sqlstore.Store
+	if withOptions {
+		st, err = sqlstore.NewWithOptions(ctx, db, Dialect{}, opts...)
+	} else {
+		st, err = sqlstore.New(ctx, db, Dialect{})
+	}
 	if err != nil {
 		_ = db.Close()
 		return nil, err

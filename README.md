@@ -92,6 +92,28 @@ Errors wrapping `context.Canceled`, and errors on a request whose context was ca
 
 Hosts can use `httpapi.ClassifyError(ctx, err)` to obtain the status and `httpapi.WriteError` on their own routes. Errors are logged with `slog.Default()`: cancellations at debug level, deadlines at info level, and unknown internal errors at error level. Use `httpapi.WithLogger` (REST and its embedded MCP handler) or `mcp.WithLogger` to set another logger. See [ADR-0031](./.project/ADR-0031-request-cancellation-and-timeouts.md).
 
+## Pausing SQL writes for backups
+
+Pass the same `sqlstore.WriteGate` to every SQL store to pause writes while taking a consistent backup:
+
+```go
+gate := sqlstore.NewPauseGate(5*time.Second,
+    sqlstore.WithPauseObserver(func(d time.Duration) {
+        // Record the pause duration in the host's metrics.
+    }))
+st, err := sqlite.OpenWithOptions(ctx, "data.db", sqlstore.WithWriteGate(gate))
+// Also available: postgres.OpenWithOptions, postgres.OpenWithPoolOptions,
+// sqlstore.NewWithOptions, and factory.OpenWithOptions.
+
+resume, err := gate.Pause(ctx)
+// Check the errors, then copy the databases while writes are paused; reads continue.
+resume()
+```
+
+`Pause` blocks new writes and waits for in-flight writes to finish. A write that waits longer than the gate's limit returns `*sqlstore.WriteGateError`, matching `sqlstore.ErrWriteGateTimeout` and `domain.ErrWritePaused`. Hosts can implement their own `sqlstore.WriteGate`; its `Enter` method receives the caller's context and defines its own bounded wait.
+
+REST returns HTTP 503 with `Retry-After: 1` and `{"error":"write_paused"}` (`httpapi.ErrorCodeWritePaused`). MCP returns JSON-RPC error `mcp.CodeWritePaused` (-32053) with `data.reason = "write_paused"` and `Retry-After: 1`. Cancellation and deadlines still return 499 and 504. Without a gate, stores behave as before. See [ADR-0034](./.project/ADR-0034-sql-write-gate.md).
+
 ## Request body limits
 
 | Configuration | Applies to | Default |

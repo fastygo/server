@@ -36,6 +36,10 @@ const ErrorCodeSnapshotImportBusy = "snapshot_import_busy"
 // when a full snapshot export cannot obtain a slot within SnapshotExportWait.
 const ErrorCodeSnapshotExportBusy = "snapshot_export_busy"
 
+// ErrorCodeWritePaused is the stable JSON error value returned with HTTP 503
+// when a write gate rejects a write, for example during a backup.
+const ErrorCodeWritePaused = requesterr.WritePaused
+
 // ClassifyError maps a request error to an HTTP status. A canceled request takes
 // precedence over the underlying error. Domain errors keep their existing mapping.
 // It returns 200 when err is nil. ctx may be nil.
@@ -89,6 +93,12 @@ func writeRequestError(w http.ResponseWriter, r *http.Request, logger *slog.Logg
 	case http.StatusGatewayTimeout:
 		writeJSON(w, code, map[string]string{"error": ErrorCodeGatewayTimeout})
 		return
+	case http.StatusServiceUnavailable:
+		if errors.Is(err, domain.ErrWritePaused) {
+			w.Header().Set("Retry-After", "1")
+			writeJSON(w, code, map[string]string{"error": ErrorCodeWritePaused})
+			return
+		}
 	}
 	var ce *domain.SyncConflictError
 	if errors.As(err, &ce) {

@@ -21,20 +21,17 @@ func (s *Store) queueTx(ctx context.Context, fn func(context.Context) error) err
 	if s.rowLocks() {
 		opts = &sql.TxOptions{Isolation: sql.LevelReadCommitted}
 	}
-	tx, err := s.db.BeginTx(ctx, opts)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if !s.rowLocks() {
-		if err := s.lockWriters(ctx, tx, nil); err != nil {
+	return s.writeTx(ctx, opts, func(ctx context.Context, tx *sql.Tx) error {
+		if !s.rowLocks() {
+			if err := s.lockWriters(ctx, tx, nil); err != nil {
+				return err
+			}
+		}
+		if err := fn(context.WithValue(ctx, txKey{}, tx)); err != nil {
 			return err
 		}
-	}
-	if err := fn(context.WithValue(ctx, txKey{}, tx)); err != nil {
-		return err
-	}
-	return tx.Commit()
+		return tx.Commit()
+	})
 }
 
 func (s *Store) forUpdate() string {

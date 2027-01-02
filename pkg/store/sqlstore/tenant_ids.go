@@ -37,7 +37,7 @@ func (s *Store) addColumn(ctx context.Context, table, column, typ string) error 
 	if s.dialect.Name() == "postgres" {
 		stmt = "ALTER TABLE " + table + " ADD COLUMN IF NOT EXISTS " + column + " " + typ
 	}
-	if _, err := s.db.ExecContext(ctx, stmt); err != nil && !s.hasColumn(ctx, table, column) {
+	if _, err := s.migrationExec(ctx, stmt); err != nil && !s.hasColumn(ctx, table, column) {
 		return fmt.Errorf("sqlstore(%s) add %s.%s: %w", s.dialect.Name(), table, column, err)
 	}
 	return nil
@@ -55,15 +55,15 @@ func (s *Store) upgradeTenantIDs(ctx context.Context) error {
 			return err
 		}
 		if fresh {
-			if _, err := s.db.ExecContext(ctx, "UPDATE "+table+" SET public_id = id WHERE public_id IS NULL"); err != nil {
+			if _, err := s.migrationExec(ctx, "UPDATE "+table+" SET public_id = id WHERE public_id IS NULL"); err != nil {
 				return err
 			}
 		}
 	}
-	if _, err := s.db.ExecContext(ctx, "UPDATE fastygo_records SET public_id = id WHERE public_id IS NULL"); err != nil {
+	if _, err := s.migrationExec(ctx, "UPDATE fastygo_records SET public_id = id WHERE public_id IS NULL"); err != nil {
 		return err
 	}
-	if _, err := s.db.ExecContext(ctx, "UPDATE fastygo_tombstones SET public_id = id WHERE public_id IS NULL"); err != nil {
+	if _, err := s.migrationExec(ctx, "UPDATE fastygo_tombstones SET public_id = id WHERE public_id IS NULL"); err != nil {
 		return err
 	}
 	if err := s.execAll(ctx, s.extTable("fastygo_tenant_fields", `dataset_id {id} NOT NULL, collection {id} NOT NULL,
@@ -89,6 +89,9 @@ func (s *Store) tenantFieldFor(ctx context.Context, datasetID, collection string
 			return "", false, err
 		}
 		if err != nil || stored != field {
+			if readOnly, _ := ctx.Value(readOnlyTxKey{}).(bool); readOnly {
+				return field, true, nil
+			}
 			if err := s.rememberTenantField(ctx, datasetID, collection, field); err != nil {
 				return "", false, err
 			}
@@ -104,6 +107,15 @@ func (s *Store) tenantFieldFor(ctx context.Context, datasetID, collection string
 }
 
 func (s *Store) rememberTenantField(ctx context.Context, datasetID, collection, field string) error {
+	if s.writeGate != nil && !inTx(ctx) {
+		return s.withWrite(ctx, func(ctx context.Context) error {
+			return s.saveTenantField(ctx, datasetID, collection, field)
+		})
+	}
+	return s.saveTenantField(ctx, datasetID, collection, field)
+}
+
+func (s *Store) saveTenantField(ctx context.Context, datasetID, collection, field string) error {
 	ex := s.conn(ctx)
 	if _, err := ex.ExecContext(ctx, s.q(`DELETE FROM fastygo_tenant_fields WHERE dataset_id = ? AND collection = ?`), datasetID, collection); err != nil {
 		return err
