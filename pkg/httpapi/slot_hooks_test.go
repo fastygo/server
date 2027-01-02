@@ -10,3 +10,9 @@ func HoldExport(h *Handler) func() {
 	h.exports <- struct{}{}
 	return slotRelease(h.exports)
 }
+
+// HoldImport occupies one snapshot import slot until the returned function runs.
+func HoldImport(h *Handler) func() {
+	h.imports <- struct{}{}
+	return slotRelease(h.imports)
+}

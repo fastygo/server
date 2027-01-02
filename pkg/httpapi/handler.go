@@ -140,11 +140,25 @@ func NewHandler(svc *service.CoreService, cfg Config, opts ...Option) (*Handler,
 	}
 	h.exports = exportSlots(cfg.MaxSnapshotExports)
 	h.imports = exportSlots(cfg.MaxSnapshotImports)
+	slots := mcp.ShareSnapshotSlots(h.imports, h.exports, cfg.SnapshotExportWait, cfg.MaxSnapshotBytes)
+	slots.SetHooks(
+		func() {
+			if h.onImportReleased != nil {
+				h.onImportReleased()
+			}
+		},
+		func() {
+			if h.onExportWaiting != nil {
+				h.onExportWaiting()
+			}
+		},
+	)
+	mcpOpts := []mcp.Option{mcp.WithLogger(h.logger), mcp.WithBasePath(cfg.BasePath), mcp.WithSnapshotSlots(slots), mcp.WithConfig(mcp.Config{MaxRequestBytes: cfg.MaxRequestBytes, RequestBodyIdleTimeout: cfg.RequestBodyIdleTimeout, RequestBodyWindow: cfg.RequestBodyWindow, RequestBodyMinBytes: cfg.RequestBodyMinBytes})}
 	var err error
 	if h.customAuth {
-		h.mcp, err = mcp.NewHandler(svc, nil, mcp.WithAuthenticator(h.mcpAuth), mcp.WithLogger(h.logger), mcp.WithConfig(mcp.Config{MaxRequestBytes: cfg.MaxRequestBytes, RequestBodyIdleTimeout: cfg.RequestBodyIdleTimeout, RequestBodyWindow: cfg.RequestBodyWindow, RequestBodyMinBytes: cfg.RequestBodyMinBytes}))
+		h.mcp, err = mcp.NewHandler(svc, nil, append([]mcp.Option{mcp.WithAuthenticator(h.mcpAuth)}, mcpOpts...)...)
 	} else {
-		h.mcp, err = mcp.NewHandler(svc, PrincipalFunc(h.mcpAuth), mcp.WithLogger(h.logger), mcp.WithConfig(mcp.Config{MaxRequestBytes: cfg.MaxRequestBytes, RequestBodyIdleTimeout: cfg.RequestBodyIdleTimeout, RequestBodyWindow: cfg.RequestBodyWindow, RequestBodyMinBytes: cfg.RequestBodyMinBytes}))
+		h.mcp, err = mcp.NewHandler(svc, PrincipalFunc(h.mcpAuth), mcpOpts...)
 	}
 	if err != nil {
 		return nil, err

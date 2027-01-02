@@ -40,6 +40,7 @@ Architecture Decision Records (ADRs) and Service Level Objectives (SLOs) for `fa
 | [ADR-0032: Remove MariaDB Support](./ADR-0032-remove-mariadb.md) | Removes MariaDB support before freeze; the supported stores are memory, SQLite, and PostgreSQL. |
 | [ADR-0033: Request Body Limits](./ADR-0033-request-body-limits.md) | Limits REST, MCP, and snapshot request bodies and concurrent snapshot imports; constructors reject invalid limits. |
 | [ADR-0034: SQL Write Gate for Consistent Backups](./ADR-0034-sql-write-gate.md) | Pauses writes on SQLite and PostgreSQL stores through an optional gate while reads continue. |
+| [ADR-0035: MCP Parity with the REST API](./ADR-0035-mcp-parity-with-rest.md) | Adds a built-in MCP tool for every REST operation and a guard test that fails when a REST route has no MCP counterpart. |
 
 See also [Service Level Objectives & Verification Gates](./SLO.md).
 

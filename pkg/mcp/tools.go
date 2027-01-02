@@ -45,6 +45,12 @@ var builtinTools = map[string]bool{
 	"datasets.list": true, "records.list": true, "records.query": true, "records.create": true,
 }
 
+func init() {
+	for _, name := range parityTools {
+		builtinTools[name] = true
+	}
+}
+
 // registerTools indexes provider tools and rejects collisions.
 func (h *Handler) registerTools() error {
 	h.provided = make(map[string]providedTool)

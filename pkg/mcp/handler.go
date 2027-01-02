@@ -118,6 +118,17 @@ type Handler struct {
 	logger          *slog.Logger
 	maxRequestBytes int64
 	bodyPolicy      requestbody.Options
+	snapshots       *SnapshotSlots
+	basePath        string
+}
+
+// WithBasePath sets the REST base path reported by the capabilities and
+// openapi.get tools. Empty uses /api/v1.
+func WithBasePath(basePath string) Option {
+	return func(h *Handler) error {
+		h.basePath = basePath
+		return nil
+	}
 }
 
 // NewHandler creates an MCP handler. Options are applied in order.
@@ -128,7 +139,7 @@ func NewHandler(svc *service.CoreService, principalFn func(r *http.Request) doma
 			return domain.DefaultAgentPrincipal("mcp-default")
 		}
 	}
-	h := &Handler{svc: svc, principal: principalFn, maxRequestBytes: DefaultMaxRequestBytes}
+	h := &Handler{svc: svc, principal: principalFn, maxRequestBytes: DefaultMaxRequestBytes, basePath: "/api/v1"}
 	for _, opt := range opts {
 		if err := opt(h); err != nil {
 			return nil, err
@@ -136,6 +147,12 @@ func NewHandler(svc *service.CoreService, principalFn func(r *http.Request) doma
 	}
 	if err := h.registerTools(); err != nil {
 		return nil, err
+	}
+	if h.snapshots == nil {
+		h.snapshots = NewSnapshotSlots(0, 0, 0, 0)
+	}
+	if h.basePath == "" {
+		h.basePath = "/api/v1"
 	}
 	return h, nil
 }
@@ -278,6 +295,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if code == http.StatusServiceUnavailable && errors.Is(rpcErr.cause, domain.ErrWritePaused) {
 				w.Header().Set("Retry-After", "1")
 			}
+			if errors.Is(rpcErr.cause, errSnapshotImportBusy) || errors.Is(rpcErr.cause, errSnapshotExportBusy) {
+				w.Header().Set("Retry-After", "1")
+			}
 			requesterr.Log(r.Context(), h.logger, "mcp", code, rpcErr.cause)
 		}
 	}
@@ -318,6 +338,7 @@ func (h *Handler) dispatch(ctx context.Context, p domain.Principal, req rpcReque
 				"filter": obj, "limit": map[string]string{"type": "integer"}, "cursor": str}, "datasetId", "collection"),
 			tool("records.create", "Create a validated Entity v3 record", map[string]any{"datasetId": str, "collection": str, "id": str, "data": obj}, "datasetId", "collection", "data"),
 		}
+		tools = append(tools, parityToolList(tool)...)
 		for _, mt := range h.svc.ModuleMCPTools() {
 			tools = append(tools, tool(mt.Name, mt.Description, map[string]any{"datasetId": str, "input": obj}, "datasetId"))
 		}
@@ -421,6 +442,9 @@ func (h *Handler) callTool(ctx context.Context, p domain.Principal, name string,
 		return map[string]any{"record": rec}, nil
 
 	default:
+		if out, e, ok := h.callParityTool(ctx, p, name, args); ok {
+			return out, e
+		}
 		if t, ok := h.provided[name]; ok {
 			return h.callProvided(ctx, p, t, args)
 		}

@@ -109,6 +109,346 @@
         "name": "records.create"
       },
       {
+        "description": "Create a dataset with an Entity v3 model",
+        "inputSchema": {
+          "properties": {
+            "entityModel": {
+              "type": "object"
+            },
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "type": "object"
+        },
+        "name": "datasets.create"
+      },
+      {
+        "description": "Replace the Entity v3 schema of a dataset",
+        "inputSchema": {
+          "properties": {
+            "datasetId": {
+              "type": "string"
+            },
+            "schema": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "datasetId",
+            "schema"
+          ],
+          "type": "object"
+        },
+        "name": "datasets.set_schema"
+      },
+      {
+        "description": "Read one record (PII-safe)",
+        "inputSchema": {
+          "properties": {
+            "collection": {
+              "type": "string"
+            },
+            "datasetId": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "datasetId",
+            "collection",
+            "id"
+          ],
+          "type": "object"
+        },
+        "name": "records.get"
+      },
+      {
+        "description": "Patch one record if its version matches",
+        "inputSchema": {
+          "properties": {
+            "collection": {
+              "type": "string"
+            },
+            "data": {
+              "type": "object"
+            },
+            "datasetId": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "version": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "datasetId",
+            "collection",
+            "id",
+            "version",
+            "data"
+          ],
+          "type": "object"
+        },
+        "name": "records.patch"
+      },
+      {
+        "description": "Delete one record and return its tombstone",
+        "inputSchema": {
+          "properties": {
+            "collection": {
+              "type": "string"
+            },
+            "datasetId": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "datasetId",
+            "collection",
+            "id"
+          ],
+          "type": "object"
+        },
+        "name": "records.delete"
+      },
+      {
+        "description": "Declare a record index on a dataset",
+        "inputSchema": {
+          "properties": {
+            "collection": {
+              "type": "string"
+            },
+            "datasetId": {
+              "type": "string"
+            },
+            "fields": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "name": {
+              "type": "string"
+            },
+            "normalize": {
+              "type": "object"
+            },
+            "unique": {
+              "type": "boolean"
+            },
+            "where": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "datasetId",
+            "name",
+            "collection",
+            "fields"
+          ],
+          "type": "object"
+        },
+        "name": "indexes.ensure"
+      },
+      {
+        "description": "Export a dataset snapshot, optionally changed since a revision",
+        "inputSchema": {
+          "properties": {
+            "datasetId": {
+              "type": "string"
+            },
+            "since": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "datasetId"
+          ],
+          "type": "object"
+        },
+        "name": "snapshots.export"
+      },
+      {
+        "description": "Apply a snapshot to a dataset; limited by the MCP request body limit and MaxSnapshotBytes",
+        "inputSchema": {
+          "properties": {
+            "datasetId": {
+              "type": "string"
+            },
+            "snapshot": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "snapshot"
+          ],
+          "type": "object"
+        },
+        "name": "snapshots.apply"
+      },
+      {
+        "description": "List unresolved sync conflicts of a dataset",
+        "inputSchema": {
+          "properties": {
+            "datasetId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "datasetId"
+          ],
+          "type": "object"
+        },
+        "name": "sync.conflicts"
+      },
+      {
+        "description": "Resolve a sync conflict",
+        "inputSchema": {
+          "properties": {
+            "collection": {
+              "type": "string"
+            },
+            "datasetId": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "datasetId",
+            "collection",
+            "id"
+          ],
+          "type": "object"
+        },
+        "name": "sync.resolve"
+      },
+      {
+        "description": "List dead-lettered jobs of a dataset",
+        "inputSchema": {
+          "properties": {
+            "datasetId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "datasetId"
+          ],
+          "type": "object"
+        },
+        "name": "jobs.dead"
+      },
+      {
+        "description": "Return a dead-lettered job to the queue",
+        "inputSchema": {
+          "properties": {
+            "datasetId": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "datasetId",
+            "id"
+          ],
+          "type": "object"
+        },
+        "name": "jobs.retry"
+      },
+      {
+        "description": "Submit an intake envelope to a mutation binding",
+        "inputSchema": {
+          "properties": {
+            "binding": {
+              "type": "string"
+            },
+            "datasetId": {
+              "type": "string"
+            },
+            "idempotencyKey": {
+              "type": "string"
+            },
+            "payload": {
+              "type": "object"
+            },
+            "sourceCollection": {
+              "type": "string"
+            },
+            "sourceDatasetId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "datasetId",
+            "binding",
+            "sourceDatasetId",
+            "payload"
+          ],
+          "type": "object"
+        },
+        "name": "intake.submit"
+      },
+      {
+        "description": "Run a module action on a dataset",
+        "inputSchema": {
+          "properties": {
+            "action": {
+              "type": "string"
+            },
+            "datasetId": {
+              "type": "string"
+            },
+            "input": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "datasetId",
+            "action"
+          ],
+          "type": "object"
+        },
+        "name": "actions.execute"
+      },
+      {
+        "description": "Server capabilities and registered modules",
+        "inputSchema": {
+          "properties": {},
+          "type": "object"
+        },
+        "name": "capabilities"
+      },
+      {
+        "description": "OpenAPI 3.1 document of the REST API as YAML",
+        "inputSchema": {
+          "properties": {
+            "basePath": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "openapi.get"
+      },
+      {
         "description": "Ping",
         "inputSchema": {
           "properties": {
