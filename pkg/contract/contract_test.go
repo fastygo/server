@@ -140,7 +140,7 @@ func TestAPIContract(t *testing.T) {
 	do := func(method, path, body string, want int) []byte {
 		t.Helper()
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
+		h.ServeHTTP(testutil.WithDeadlines(rec), httptest.NewRequest(method, path, strings.NewReader(body)))
 		if rec.Code != want {
 			t.Fatalf("%s %s: %d %s", method, path, rec.Code, rec.Body)
 		}

@@ -67,7 +67,7 @@ func bodyDo(h http.Handler, method, path string, body io.Reader) *httptest.Respo
 	req := httptest.NewRequest(method, path, body)
 	req.ContentLength = -1
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(testutil.WithDeadlines(rec), req)
 	return rec
 }
 

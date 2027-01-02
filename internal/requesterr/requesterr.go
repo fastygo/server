@@ -11,11 +11,15 @@ import (
 )
 
 const (
-	ClientClosed       = 499
-	GatewayTimeout     = "gateway_timeout"
-	PayloadTooLarge    = "payload_too_large"
-	RequestBodyTimeout = "request_body_timeout"
+	ClientClosed            = 499
+	GatewayTimeout          = "gateway_timeout"
+	PayloadTooLarge         = "payload_too_large"
+	RequestBodyTimeout      = "request_body_timeout"
+	BodyDeadlineUnsupported = "body_deadline_unsupported"
 )
+
+// ErrBodyDeadlineUnsupported indicates that the ResponseWriter cannot set read deadlines.
+var ErrBodyDeadlineUnsupported = errors.New(BodyDeadlineUnsupported)
 
 // ErrRequestBodyTimeout indicates that a client did not send its request body
 // within the idle timeout or at the minimum throughput.
@@ -24,6 +28,9 @@ var ErrRequestBodyTimeout = errors.New(RequestBodyTimeout)
 func Classify(ctx context.Context, err error) int {
 	if err == nil {
 		return http.StatusOK
+	}
+	if errors.Is(err, ErrBodyDeadlineUnsupported) {
+		return http.StatusInternalServerError
 	}
 	// net/http also cancels the request context when a body read deadline
 	// expires. The body timeout is still reported as HTTP 408 while the
@@ -79,6 +86,10 @@ func Log(ctx context.Context, logger *slog.Logger, transport string, status int,
 	case http.StatusGatewayTimeout:
 		logger.InfoContext(ctx, "fastygo: request deadline exceeded", "transport", transport, "error", err)
 	case http.StatusInternalServerError:
+		if errors.Is(err, ErrBodyDeadlineUnsupported) {
+			// The decoder already logged this error with the request details.
+			return
+		}
 		logger.ErrorContext(ctx, "fastygo: internal request error", "transport", transport, "error", err)
 	}
 }

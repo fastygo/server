@@ -46,7 +46,7 @@ func startExport(h http.Handler, ctx context.Context) <-chan *httptest.ResponseR
 	done := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, importPath, nil).WithContext(ctx))
+		h.ServeHTTP(testutil.WithDeadlines(rec), httptest.NewRequest(http.MethodGet, importPath, nil).WithContext(ctx))
 		done <- rec
 	}()
 	return done

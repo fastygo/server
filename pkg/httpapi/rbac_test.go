@@ -21,7 +21,7 @@ func call(h http.Handler, method, path, token, body string) *httptest.ResponseRe
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(testutil.WithDeadlines(rec), req)
 	return rec
 }
 

@@ -63,7 +63,7 @@ func TestMCPRequestContextErrors(t *testing.T) {
 			}
 			rec := httptest.NewRecorder()
 			body := strings.NewReader("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"datasets.list\"}}")
-			h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/mcp", body).WithContext(requestCtx))
+			h.ServeHTTP(testutil.WithDeadlines(rec), httptest.NewRequest(http.MethodPost, "/mcp", body).WithContext(requestCtx))
 			if rec.Code != tc.status {
 				t.Fatalf("status = %d, want %d: %s", rec.Code, tc.status, rec.Body.String())
 			}

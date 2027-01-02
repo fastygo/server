@@ -19,7 +19,7 @@ func TestMount(t *testing.T) {
 	mux := http.NewServeMux()
 	testutil.Must(mount.Mount(mux, svc, httpapi.Config{OfflineMode: true}))
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/healthz", nil))
+	mux.ServeHTTP(testutil.WithDeadlines(rec), httptest.NewRequest("GET", "/healthz", nil))
 	if rec.Code != 200 {
 		t.Fatal(rec.Code)
 	}

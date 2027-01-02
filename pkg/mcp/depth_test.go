@@ -40,7 +40,7 @@ func TestMCPDepthLimit(t *testing.T) {
 		for _, total := range []int{domain.MaxNestingDepth, domain.MaxNestingDepth + 1} {
 			body := "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":" + mcpNested(kind, total-1) + "}"
 			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body)))
+			h.ServeHTTP(testutil.WithDeadlines(rec), httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body)))
 			var resp rpcResponse
 			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 				t.Fatal(err)

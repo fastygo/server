@@ -45,7 +45,7 @@ func FuzzRESTListQuery(f *testing.F) {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/datasets/a/collections/items/records", nil)
 		req.URL.RawQuery = query
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
+		h.ServeHTTP(testutil.WithDeadlines(rec), req)
 		switch rec.Code {
 		case http.StatusOK:
 			if !json.Valid(rec.Body.Bytes()) {

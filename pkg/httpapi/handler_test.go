@@ -26,7 +26,7 @@ func TestHTTPHandlerFrameworkIsolatedEndToEnd(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/datasets", nil)
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(testutil.WithDeadlines(rec), req)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 without token, got %d", rec.Code)
 	}
@@ -44,7 +44,7 @@ func TestHTTPHandlerFrameworkIsolatedEndToEnd(t *testing.T) {
 	req = httptest.NewRequest(http.MethodPost, "/api/v1/datasets", bytes.NewBufferString(createBody))
 	req.Header.Set("Authorization", "Bearer secret-tok")
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(testutil.WithDeadlines(rec), req)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("expected 201 create dataset, got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -52,7 +52,7 @@ func TestHTTPHandlerFrameworkIsolatedEndToEnd(t *testing.T) {
 	req = httptest.NewRequest(http.MethodPost, "/api/v1/datasets/shop_eu/collections/products/records", bytes.NewBufferString(`{"id":"p1","data":{"title":"Widget"}}`))
 	req.Header.Set("Authorization", "Bearer secret-tok")
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(testutil.WithDeadlines(rec), req)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("expected 201 create record, got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -60,7 +60,7 @@ func TestHTTPHandlerFrameworkIsolatedEndToEnd(t *testing.T) {
 	req = httptest.NewRequest(http.MethodDelete, "/api/v1/datasets/shop_eu/collections/products/records/p1", nil)
 	req.Header.Set("Authorization", "Bearer secret-tok")
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(testutil.WithDeadlines(rec), req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 delete record, got %d", rec.Code)
 	}
@@ -68,7 +68,7 @@ func TestHTTPHandlerFrameworkIsolatedEndToEnd(t *testing.T) {
 	req = httptest.NewRequest(http.MethodGet, "/api/v1/datasets/shop_eu/snapshot?since=1", nil)
 	req.Header.Set("Authorization", "Bearer secret-tok")
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(testutil.WithDeadlines(rec), req)
 	var snap domain.Snapshot
 	if err := json.Unmarshal(rec.Body.Bytes(), &snap); err != nil || len(snap.Tombstones) != 1 {
 		t.Fatalf("expected 1 tombstone in delta snapshot, got %+v err=%v", snap, err)
@@ -77,7 +77,7 @@ func TestHTTPHandlerFrameworkIsolatedEndToEnd(t *testing.T) {
 	req = httptest.NewRequest(http.MethodGet, "/api/v1/openapi.yaml", nil)
 	req.Header.Set("Authorization", "Bearer secret-tok")
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(testutil.WithDeadlines(rec), req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "/api/v1/datasets/shop_eu/collections/products/records") {
 		t.Fatalf("expected dynamic OpenAPI route, got %d: %s", rec.Code, rec.Body.String())
 	}

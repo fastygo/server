@@ -111,7 +111,6 @@ func main() {
 		Addr:              *listen,
 		Handler:           h,
 		ReadHeaderTimeout: 5 * time.Second,
-		ConnContext:       httpapi.ConnContext,
 	}
 
 	go func() {

@@ -73,7 +73,7 @@ func startBlockingImport(t *testing.T, h http.Handler, b *blockingImport) <-chan
 	done := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, importPath, b).WithContext(b.ctx))
+		h.ServeHTTP(testutil.WithDeadlines(rec), httptest.NewRequest(http.MethodPost, importPath, b).WithContext(b.ctx))
 		done <- rec
 	}()
 	waitImportSignal(t, b.started)

@@ -24,6 +24,10 @@ const ErrorCodePayloadTooLarge = requesterr.PayloadTooLarge
 // when a client sends its request body too slowly.
 const ErrorCodeRequestBodyTimeout = requesterr.RequestBodyTimeout
 
+// ErrorCodeBodyDeadlineUnsupported is the stable JSON error value returned with
+// HTTP 500 when the ResponseWriter does not support request body read deadlines.
+const ErrorCodeBodyDeadlineUnsupported = requesterr.BodyDeadlineUnsupported
+
 // ErrorCodeSnapshotImportBusy is the stable JSON error value returned with HTTP 503
 // when all snapshot import slots are occupied.
 const ErrorCodeSnapshotImportBusy = "snapshot_import_busy"
@@ -62,6 +66,11 @@ func writeRequestError(w http.ResponseWriter, r *http.Request, logger *slog.Logg
 	ctx := r.Context()
 	code := ClassifyError(ctx, err)
 	requesterr.Log(ctx, logger, "rest", code, err)
+	if errors.Is(err, requesterr.ErrBodyDeadlineUnsupported) {
+		w.Header().Set("Connection", "close")
+		writeJSON(w, code, map[string]string{"error": ErrorCodeBodyDeadlineUnsupported})
+		return
+	}
 	switch code {
 	case StatusClientClosedRequest:
 		w.WriteHeader(code)

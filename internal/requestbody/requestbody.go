@@ -109,9 +109,6 @@ func DecodeWithPolicy(w http.ResponseWriter, r *http.Request, limit int64, v any
 	}
 	defer func() {
 		finishErr := d.finish()
-		if d.fallback && TimedOut(d.checkFallback()) {
-			result = timeoutError(nil)
-		}
 		if result != nil && !d.eof {
 			// Do not drain an unread body without a deadline while writing
 			// the error response.

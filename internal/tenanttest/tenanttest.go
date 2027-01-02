@@ -302,6 +302,6 @@ func rpc(t *testing.T, h http.Handler, body string) string {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(body))
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(testutil.WithDeadlines(rec), req)
 	return rec.Body.String()
 }

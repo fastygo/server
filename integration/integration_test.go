@@ -84,7 +84,7 @@ func TestCMSAndCRMOnOneServer(t *testing.T) {
 		req := httptest.NewRequest(method, "/api/v1/datasets/"+path, strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+token)
 		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, req)
+		mux.ServeHTTP(testutil.WithDeadlines(rec), req)
 		if rec.Code != want {
 			t.Fatalf("%s %s: %d %s", method, path, rec.Code, rec.Body)
 		}

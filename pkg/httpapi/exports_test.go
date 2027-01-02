@@ -31,18 +31,18 @@ func TestSnapshotExportLimit(t *testing.T) {
 	defer cancel()
 	rec := httptest.NewRecorder()
 	watched := &watchedContext{Context: ctx, cancel: cancel}
-	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/datasets/a/snapshot", nil).WithContext(watched))
+	h.ServeHTTP(testutil.WithDeadlines(rec), httptest.NewRequest("GET", "/api/v1/datasets/a/snapshot", nil).WithContext(watched))
 	if rec.Code != StatusClientClosedRequest || rec.Body.Len() != 0 {
 		t.Fatalf("queued export: %d", rec.Code)
 	}
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/datasets/a/snapshot?since=1", nil))
+	h.ServeHTTP(testutil.WithDeadlines(rec), httptest.NewRequest("GET", "/api/v1/datasets/a/snapshot?since=1", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("delta export was limited: %d", rec.Code)
 	}
 	release()
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/datasets/a/snapshot", nil))
+	h.ServeHTTP(testutil.WithDeadlines(rec), httptest.NewRequest("GET", "/api/v1/datasets/a/snapshot", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("after release: %d", rec.Code)
 	}

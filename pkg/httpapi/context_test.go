@@ -120,7 +120,7 @@ func TestRequestCancellationAndDeadlines(t *testing.T) {
 					body = `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"datasets.list","arguments":{}}}`
 				}
 				rec := httptest.NewRecorder()
-				h.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(requestCtx))
+				h.ServeHTTP(testutil.WithDeadlines(rec), httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(requestCtx))
 
 				want := tc.status
 				if transport != "rest" {
@@ -222,14 +222,14 @@ func TestCustomErrorLogger(t *testing.T) {
 			req = httptest.NewRequest(http.MethodGet, path, nil)
 		}
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
+		h.ServeHTTP(testutil.WithDeadlines(rec), req)
 		if !strings.Contains(logs.String(), "custom logger failure") || !strings.Contains(logs.String(), "ERROR") {
 			t.Errorf("%s: custom logger missed error: %s", path, logs.String())
 		}
 	}
 	logs.Reset()
 	standalone := testutil.Must(mcp.NewHandler(svc, func(*http.Request) domain.Principal { return domain.OfflinePrincipal{} }, mcp.WithLogger(logger)))
-	standalone.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"datasets.list"}}`)))
+	standalone.ServeHTTP(testutil.WithDeadlines(httptest.NewRecorder()), httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"datasets.list"}}`)))
 	if !strings.Contains(logs.String(), "custom logger failure") {
 		t.Errorf("standalone MCP logger missed error: %s", logs.String())
 	}
@@ -252,7 +252,7 @@ func TestAuthenticatorContextErrors(t *testing.T) {
 			testutil.Must(httpapi.NewHandler(svc, httpapi.Config{}, httpapi.WithAuthenticator(auth), httpapi.WithLogger(logger))),
 		}
 		rec := httptest.NewRecorder()
-		handlers[0].ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/datasets", nil))
+		handlers[0].ServeHTTP(testutil.WithDeadlines(rec), httptest.NewRequest(http.MethodGet, "/api/v1/datasets", nil))
 		all := []*httptest.ResponseRecorder{rec}
 		for _, h := range []http.Handler{
 			handlers[0],
@@ -260,7 +260,7 @@ func TestAuthenticatorContextErrors(t *testing.T) {
 			testutil.Must(mcp.NewHandler(svc, httpapi.PrincipalFunc(auth), mcp.WithLogger(logger))),
 		} {
 			r := httptest.NewRecorder()
-			h.ServeHTTP(r, httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)))
+			h.ServeHTTP(testutil.WithDeadlines(r), httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)))
 			all = append(all, r)
 		}
 		for i, r := range all {

@@ -113,9 +113,7 @@ This repository does not wrap ResponseWriters for logging or status capture. Hos
 
 #### Unsupported read deadlines
 
-If `SetReadDeadline` returns `http.ErrNotSupported`, the decoder logs a warning once per process and starts a timer for an overall body deadline. The overall deadline is the larger of the idle timeout and the throughput window, plus the time needed to send the declared body size at the minimum rate. Chunked requests use the endpoint's maximum body size. When a read returns, the fallback also checks the idle and throughput rules. The timer is stopped when decoding finishes.
-
-On expiry, the fallback closes `r.Body` from the timer goroutine. On net/http, closing an HTTP/2 server request body interrupts a blocked read. Closing an HTTP/1 server request body does not: `Read` and `Close` share a mutex, and `Close` waits until the active read returns. For HTTP/1, the standalone server therefore records each connection through `http.Server.ConnContext = httpapi.ConnContext`. The fallback then sets that connection's read deadline to the past, which interrupts the read and still allows a 408 response. Hosts can use the same `ConnContext`. Behind an opaque wrapper without this connection context, an HTTP/1 read remains blocked until the client sends more data or disconnects; the fallback cannot guarantee release of the import slot in that case.
+If `SetReadDeadline` returns `http.ErrNotSupported`, the decoder does not read the request body. It logs an error and returns HTTP 500 with `{"error":"body_deadline_unsupported"}` (`httpapi.ErrorCodeBodyDeadlineUnsupported`). MCP returns HTTP 500 with JSON-RPC internal error -32603 and `data.reason = "body_deadline_unsupported"`. An import slot is released by its existing deferred call. Hosts must add `Unwrap() http.ResponseWriter` to ResponseWriter middleware. `httptest.ResponseRecorder` does not support read deadlines; tests that call a handler directly can wrap it in a ResponseWriter that implements `SetReadDeadline(time.Time) error`, or use a real `httptest.Server`.
 
 ### Snapshot import concurrency
 

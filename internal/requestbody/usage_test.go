@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/fastygo/server/internal/testutil"
+
 	"github.com/fastygo/server/internal/requestbody"
 	"github.com/fastygo/server/pkg/domain"
 )
@@ -104,7 +106,7 @@ func TestDecodeMalformedBodyWrapsValidation(t *testing.T) {
 	for _, body := range []string{"", "{", "{} {}", "{} x"} {
 		var v any
 		req := httptest.NewRequest("POST", "/", strings.NewReader(body))
-		err := requestbody.Decode(httptest.NewRecorder(), req, requestbody.DefaultMaxRequestBytes, &v, false)
+		err := requestbody.Decode(testutil.WithDeadlines(httptest.NewRecorder()), req, requestbody.DefaultMaxRequestBytes, &v, false)
 		if !errors.Is(err, domain.ErrValidation) {
 			t.Errorf("body %q: error %v, want domain.ErrValidation", body, err)
 		}

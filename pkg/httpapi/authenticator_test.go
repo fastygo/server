@@ -47,7 +47,7 @@ func authCall(h http.Handler, method, path, header, body string) *httptest.Respo
 		req.Header.Set("Authorization", header)
 	}
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(testutil.WithDeadlines(rec), req)
 	return rec
 }
 

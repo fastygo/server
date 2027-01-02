@@ -180,6 +180,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var req rpcRequest
 	if err := h.decodeJSON(w, r, h.maxRequestBytes, &req); err != nil {
+		if requestbody.Unsupported(err) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Connection", "close")
+			w.WriteHeader(http.StatusInternalServerError)
+			writeRPC(w, rpcResponse{JSONRPC: "2.0", Error: &rpcError{
+				Code:    -32603,
+				Message: requestbody.BodyDeadlineUnsupported,
+				Data:    map[string]string{"reason": requestbody.BodyDeadlineUnsupported},
+				cause:   err,
+			}})
+			return
+		}
 		if requestbody.TimedOut(err) {
 			requesterr.Log(r.Context(), h.logger, "mcp", http.StatusRequestTimeout, err)
 			w.Header().Set("Content-Type", "application/json")
