@@ -223,7 +223,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var syntax *json.SyntaxError
-		if errors.As(err, &syntax) && syntax.Error() == "exceeded max depth" {
+		// Go 1.26 and Go 1.27 report the encoding/json nesting limit differently.
+		if errors.As(err, &syntax) && (syntax.Error() == "exceeded max depth" ||
+			syntax.Error() == "invalid character '[' exceeded max depth" ||
+			syntax.Error() == "invalid character '{' exceeded max depth") {
 			derr := fmt.Errorf("%w: nesting exceeds %d", domain.ErrValidation, domain.MaxNestingDepth)
 			writeRPC(w, rpcResponse{JSONRPC: "2.0", Error: &rpcError{Code: -32602, Message: derr.Error(), cause: derr}})
 			return
