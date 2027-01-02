@@ -161,6 +161,16 @@ func (s *Store) Aggregate(ctx context.Context, datasetID, collection string, spe
 }
 
 func matchFilterTyped(f domain.Filter, rec domain.Record, col *entity.Collection) bool {
+	exceeded := false
+	matched := matchFilterTypedDepth(f, rec, col, 0, &exceeded)
+	return matched && !exceeded
+}
+
+func matchFilterTypedDepth(f domain.Filter, rec domain.Record, col *entity.Collection, depth int, exceeded *bool) bool {
+	if depth > domain.MaxFilterDepth {
+		*exceeded = true
+		return false
+	}
 	data := rec.Data
 	op := f.Op
 	if op == "" {
@@ -169,14 +179,14 @@ func matchFilterTyped(f domain.Filter, rec domain.Record, col *entity.Collection
 	switch op {
 	case domain.OpAnd:
 		for _, c := range f.Children {
-			if !matchFilterTyped(c, rec, col) {
+			if !matchFilterTypedDepth(c, rec, col, depth+1, exceeded) {
 				return false
 			}
 		}
 		return len(f.Children) > 0
 	case domain.OpOr:
 		for _, c := range f.Children {
-			if matchFilterTyped(c, rec, col) {
+			if matchFilterTypedDepth(c, rec, col, depth+1, exceeded) {
 				return true
 			}
 		}
@@ -185,7 +195,7 @@ func matchFilterTyped(f domain.Filter, rec domain.Record, col *entity.Collection
 		if f.Child == nil {
 			return false
 		}
-		return !matchFilterTyped(*f.Child, rec, col)
+		return !matchFilterTypedDepth(*f.Child, rec, col, depth+1, exceeded)
 	}
 	if domain.IsSystemTimeField(f.Field) {
 		return domain.MatchSystemTimeFilter(f, domain.SystemTime(rec, f.Field))

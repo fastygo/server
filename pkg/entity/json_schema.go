@@ -21,8 +21,18 @@ var allowedJSONFormats = map[string]*regexp.Regexp{
 
 // validateJSONSubschema validates a JSON value against an Entity v3 closed JSON sub-schema.
 func validateJSONSubschema(schema map[string]any, val any) error {
+	return validateJSONSubschemaDepth(schema, val, 0)
+}
+
+func validateJSONSubschemaDepth(schema map[string]any, val any, depth int) error {
 	if len(schema) == 0 {
 		return nil
+	}
+	switch val.(type) {
+	case []any, map[string]any:
+		if depth >= maxPortableDepth {
+			return invalid("portable JSON nesting exceeds %d", maxPortableDepth)
+		}
 	}
 	if rawType, ok := schema["type"]; ok {
 		if err := checkJSONType(rawType, val); err != nil {
@@ -33,7 +43,11 @@ func validateJSONSubschema(schema map[string]any, val any) error {
 		list, _ := rawEnum.([]any)
 		matched := false
 		for _, allowed := range list {
-			if portableEqual(val, allowed) {
+			eq, err := portableEqual(val, allowed, 0)
+			if err != nil {
+				return err
+			}
+			if eq {
 				matched = true
 				break
 			}
@@ -88,7 +102,7 @@ func validateJSONSubschema(schema map[string]any, val any) error {
 		}
 		if items, ok := schema["items"].(map[string]any); ok {
 			for _, elem := range x {
-				if err := validateJSONSubschema(items, elem); err != nil {
+				if err := validateJSONSubschemaDepth(items, elem, depth+1); err != nil {
 					return err
 				}
 			}
@@ -109,7 +123,7 @@ func validateJSONSubschema(schema map[string]any, val any) error {
 			if props != nil {
 				if propSchema, exists := props[k]; exists {
 					if ps, ok := propSchema.(map[string]any); ok {
-						if err := validateJSONSubschema(ps, v); err != nil {
+						if err := validateJSONSubschemaDepth(ps, v, depth+1); err != nil {
 							return err
 						}
 					}

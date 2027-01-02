@@ -178,9 +178,21 @@ func stale(local, remote Record) error {
 	return fmt.Errorf("%w: snapshot record %s/%s version %d is behind local %d", ErrVersionConflict, remote.Collection, remote.ID, remote.Version, local.Version)
 }
 
+func checkMergeDepth(local, remote Record) error {
+	if err := CheckDataDepth(remote.Data); err != nil {
+		return err
+	}
+	return CheckDataDepth(local.Data)
+}
+
 // MergeRecord decides how an incoming snapshot record combines with the local record of the same ID.
 // On MergeApply the returned record is the one to store.
 func MergeRecord(local, remote Record, mode SyncMode) (Record, MergeDecision, error) {
+	if mode != SyncMirror {
+		if err := checkMergeDepth(local, remote); err != nil {
+			return Record{}, MergeConflict, err
+		}
+	}
 	if mode == SyncMirror {
 		d, err := DecideMerge(local, remote)
 		return remote, d, err

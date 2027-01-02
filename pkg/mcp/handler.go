@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"sort"
@@ -133,6 +134,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.writeContextError(w, r, nil, ctxErr)
 			return
 		}
+		var syntax *json.SyntaxError
+		if errors.As(err, &syntax) && syntax.Error() == "exceeded max depth" {
+			derr := fmt.Errorf("%w: nesting exceeds %d", domain.ErrValidation, domain.MaxNestingDepth)
+			writeRPC(w, rpcResponse{JSONRPC: "2.0", Error: &rpcError{Code: -32602, Message: derr.Error(), cause: derr}})
+			return
+		}
 		writeRPC(w, rpcResponse{JSONRPC: "2.0", Error: &rpcError{Code: -32700, Message: "parse error"}})
 		return
 	}
@@ -177,6 +184,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) dispatch(ctx context.Context, p domain.Principal, req rpcRequest) (any, *rpcError) {
+	if err := domain.CheckJSONDepth(req.Params); err != nil {
+		return nil, &rpcError{Code: -32602, Message: err.Error(), cause: err}
+	}
+	if err := domain.CheckDataDepth(req.ID); err != nil {
+		return nil, &rpcError{Code: -32602, Message: err.Error(), cause: err}
+	}
 	switch req.Method {
 	case "initialize":
 		return map[string]any{

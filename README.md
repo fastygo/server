@@ -184,3 +184,10 @@ spec := domain.AggregateSpec{
 ```
 
 See [ADR-0030](./.project/ADR-0030-time-bucket-grouping-system-timestamps.md).
+
+## Nesting limits
+
+- `domain.MaxFilterDepth` is 32 for `and`, `or`, and `not` filter trees, including `AggregateSpec.Where`. The root filter has depth 0. The limit applies to decoding, encoding, validation, SQL compilation, and in-memory matching.
+- `domain.MaxNestingDepth` is 10,000 nested arrays and objects for portable JSON, record data, snapshots, intake payloads, MCP JSON-RPC parameters, and redacted module results. Pagination cursors are opaque identifiers encoded with base64 and are not parsed as nested data.
+
+Requests that exceed these limits return `domain.ErrValidation`. See [ADR-0025](./.project/ADR-0025-list-filters-and-streaming-export.md).

@@ -27,7 +27,7 @@ const (
 	OpNot      = "not"
 )
 
-const maxFilterDepth = 32
+const maxFilterDepth = MaxFilterDepth
 
 var validFilterFieldRe = regexp.MustCompile("^[A-Za-z][A-Za-z0-9_-]{0,63}$")
 
@@ -139,6 +139,9 @@ func (f Filter) validateDepth(depth int) error {
 
 // Fields returns every unique field referenced anywhere in the predicate tree.
 func (f Filter) Fields() []string {
+	if f.checkDepth(0) != nil {
+		return nil
+	}
 	seen := map[string]bool{}
 	var out []string
 	var walk func(n Filter)
@@ -216,6 +219,13 @@ func DecodeListQuery(raw []byte) (ListQuery, error) {
 }
 
 func decodeFilterItem(item json.RawMessage) (Filter, bool, error) {
+	return decodeFilterItemDepth(item, 0)
+}
+
+func decodeFilterItemDepth(item json.RawMessage, depth int) (Filter, bool, error) {
+	if depth > MaxFilterDepth {
+		return Filter{}, false, filterDepthError()
+	}
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(item, &obj); err != nil {
 		return Filter{}, false, fmt.Errorf("%w: invalid filter", ErrValidation)
@@ -287,7 +297,7 @@ func decodeFilterItem(item json.RawMessage) (Filter, bool, error) {
 		}
 		children := make([]Filter, 0, len(rawChildren))
 		for _, rc := range rawChildren {
-			cf, _, err := decodeFilterItem(rc)
+			cf, _, err := decodeFilterItemDepth(rc, depth+1)
 			if err != nil {
 				return Filter{}, false, err
 			}
@@ -299,7 +309,7 @@ func decodeFilterItem(item json.RawMessage) (Filter, bool, error) {
 		if !ok || len(rawChild) == 0 || string(rawChild) == "null" {
 			return Filter{}, false, fmt.Errorf("%w: not requires child predicate", ErrValidation)
 		}
-		cf, _, err := decodeFilterItem(rawChild)
+		cf, _, err := decodeFilterItemDepth(rawChild, depth+1)
 		if err != nil {
 			return Filter{}, false, err
 		}
@@ -344,6 +354,9 @@ func rawBounds(raw json.RawMessage) ([]string, error) {
 // MarshalJSON preserves required empty comparison values, which the default
 // encoding would omit and DecodeListQuery would then reject.
 func (f Filter) MarshalJSON() ([]byte, error) {
+	if err := f.checkEncodedDepth(0); err != nil {
+		return nil, err
+	}
 	type plain Filter
 	switch f.Op {
 	case OpNe, OpLt, OpLte, OpGt, OpGte, OpContains:

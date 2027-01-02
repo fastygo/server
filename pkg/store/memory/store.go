@@ -159,6 +159,9 @@ func (s *Store) GetRecord(ctx context.Context, datasetID, collection, id string)
 }
 
 func (s *Store) CreateRecord(ctx context.Context, rec domain.Record) (domain.Record, error) {
+	if err := domain.CheckDataDepth(rec.Data); err != nil {
+		return domain.Record{}, err
+	}
 	if err := domain.CheckTenantCollection(ctx, rec.DatasetID, rec.Collection); err != nil {
 		return domain.Record{}, err
 	}
@@ -222,6 +225,9 @@ func (s *Store) CreateRecord(ctx context.Context, rec domain.Record) (domain.Rec
 }
 
 func (s *Store) UpdateRecord(ctx context.Context, rec domain.Record, expectedVersion int64) (domain.Record, error) {
+	if err := domain.CheckDataDepth(rec.Data); err != nil {
+		return domain.Record{}, err
+	}
 	if err := domain.CheckTenantCollection(ctx, rec.DatasetID, rec.Collection); err != nil {
 		return domain.Record{}, err
 	}

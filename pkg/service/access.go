@@ -90,14 +90,32 @@ func (s *CoreService) checkSnapshotPII(ctx context.Context, p domain.Principal, 
 var recordType = reflect.TypeOf(domain.Record{})
 
 // redactResult returns a copy of v with PII removed from every embedded record.
-func redactResult(model entity.Model, v any) any {
+func redactResult(model entity.Model, v any) (any, error) {
 	if v == nil {
-		return nil
+		return nil, nil
 	}
-	return redactValue(model, reflect.ValueOf(v)).Interface()
+	out, err := redactValue(model, reflect.ValueOf(v), 0, 0)
+	if err != nil {
+		return nil, err
+	}
+	return out.Interface(), nil
 }
 
-func redactValue(model entity.Model, v reflect.Value) reflect.Value {
+func redactValue(model entity.Model, v reflect.Value, depth, steps int) (reflect.Value, error) {
+	limitErr := func() (reflect.Value, error) {
+		return reflect.Value{}, fmt.Errorf("%w: nesting exceeds %d", domain.ErrValidation, domain.MaxNestingDepth)
+	}
+	switch v.Kind() {
+	case reflect.Slice, reflect.Map:
+		if !v.IsNil() && !(v.Kind() == reflect.Slice && v.Type().Elem().Kind() == reflect.Uint8) {
+			if depth >= domain.MaxNestingDepth {
+				return limitErr()
+			}
+		}
+	}
+	if steps > 4*domain.MaxNestingDepth {
+		return limitErr()
+	}
 	if v.Type() == recordType {
 		rec := v.Interface().(domain.Record)
 		col, ok := model.CollectionByName(rec.Collection)
@@ -106,51 +124,74 @@ func redactValue(model entity.Model, v reflect.Value) reflect.Value {
 		} else {
 			rec = redact(col, rec)
 		}
-		return reflect.ValueOf(rec)
+		if err := domain.CheckDataDepth(rec.Data); err != nil {
+			return reflect.Value{}, err
+		}
+		return reflect.ValueOf(rec), nil
 	}
 	switch v.Kind() {
 	case reflect.Interface:
 		if v.IsNil() {
-			return v
+			return v, nil
 		}
 		out := reflect.New(v.Type()).Elem()
-		out.Set(redactValue(model, v.Elem()))
-		return out
+		child, err := redactValue(model, v.Elem(), depth, steps+1)
+		if err != nil {
+			return reflect.Value{}, err
+		}
+		out.Set(child)
+		return out, nil
 	case reflect.Pointer:
 		if v.IsNil() {
-			return v
+			return v, nil
 		}
 		out := reflect.New(v.Type().Elem())
-		out.Elem().Set(redactValue(model, v.Elem()))
-		return out
+		child, err := redactValue(model, v.Elem(), depth, steps+1)
+		if err != nil {
+			return reflect.Value{}, err
+		}
+		out.Elem().Set(child)
+		return out, nil
 	case reflect.Slice:
 		if v.IsNil() || v.Type().Elem().Kind() == reflect.Uint8 {
-			return v
+			return v, nil
 		}
 		out := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
 		for i := 0; i < v.Len(); i++ {
-			out.Index(i).Set(redactValue(model, v.Index(i)))
+			child, err := redactValue(model, v.Index(i), depth+1, steps+1)
+			if err != nil {
+				return reflect.Value{}, err
+			}
+			out.Index(i).Set(child)
 		}
-		return out
+		return out, nil
 	case reflect.Map:
 		if v.IsNil() {
-			return v
+			return v, nil
 		}
 		out := reflect.MakeMapWithSize(v.Type(), v.Len())
 		iter := v.MapRange()
 		for iter.Next() {
-			out.SetMapIndex(iter.Key(), redactValue(model, iter.Value()))
+			child, err := redactValue(model, iter.Value(), depth+1, steps+1)
+			if err != nil {
+				return reflect.Value{}, err
+			}
+			out.SetMapIndex(iter.Key(), child)
 		}
-		return out
+		return out, nil
 	case reflect.Struct:
 		out := reflect.New(v.Type()).Elem()
 		out.Set(v)
 		for i := 0; i < v.NumField(); i++ {
 			if out.Field(i).CanSet() {
-				out.Field(i).Set(redactValue(model, v.Field(i)))
+				child, err := redactValue(model, v.Field(i), depth, steps+1)
+				if err != nil {
+					return reflect.Value{}, err
+				}
+				out.Field(i).Set(child)
 			}
 		}
-		return out
+		return out, nil
 	}
-	return v
+	return v, nil
 }

@@ -135,7 +135,11 @@ func (m Model) ValidateRecordMode(collection string, data map[string]any, mode R
 				return nil, invalid("missing field: %s", wireName)
 			}
 			if f.HasDefault {
-				v = deepCopyPortable(f.Default)
+				cp, err := deepCopyPortable(f.Default)
+				if err != nil {
+					return nil, err
+				}
+				v = cp
 			} else if f.Type == "manyToMany" {
 				v = []any{}
 			} else if f.Nullable {
@@ -360,7 +364,11 @@ func validateAttributeValuesMode(col Collection, data map[string]any, mode Recor
 				continue
 			}
 			if mode == ModeCreate {
-				values[a.Name] = deepCopyPortable(a.Default)
+				cp, err := deepCopyPortable(a.Default)
+				if err != nil {
+					return err
+				}
+				values[a.Name] = cp
 				filled = true
 			}
 		}

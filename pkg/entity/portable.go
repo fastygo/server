@@ -8,6 +8,8 @@ import (
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"github.com/fastygo/server/pkg/domain"
 )
 
 // MaxSafeInt is the maximum lossless integer in Entity v3 portable JSON (2^53 - 1).
@@ -39,7 +41,7 @@ func ParsePortableJSON(raw []byte) (any, error) {
 
 // maxPortableDepth matches the nesting limit of encoding/json and prevents
 // deeply nested or cyclic input from overflowing the stack.
-const maxPortableDepth = 10000
+const maxPortableDepth = domain.MaxNestingDepth
 
 // CheckPortable verifies that an already-decoded Go value belongs to the Entity v3 portable subset.
 func CheckPortable(v any) error {
@@ -443,68 +445,103 @@ func toSafeInt64(v any) (int64, bool) {
 	}
 }
 
-func deepCopyPortable(v any) any {
+func deepCopyPortable(v any) (any, error) {
+	return deepCopyPortableDepth(v, 0)
+}
+
+func deepCopyPortableDepth(v any, depth int) (any, error) {
+	switch v.(type) {
+	case map[string]any, []any:
+		if depth >= maxPortableDepth {
+			return nil, invalid("portable JSON nesting exceeds %d", maxPortableDepth)
+		}
+	}
 	switch x := v.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(x))
 		for k, val := range x {
-			out[k] = deepCopyPortable(val)
+			cp, err := deepCopyPortableDepth(val, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			out[k] = cp
 		}
-		return out
+		return out, nil
 	case []any:
 		out := make([]any, len(x))
 		for i, val := range x {
-			out[i] = deepCopyPortable(val)
+			cp, err := deepCopyPortableDepth(val, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = cp
 		}
-		return out
+		return out, nil
 	default:
-		return v
+		return v, nil
 	}
 }
 
-func portableEqual(a, b any) bool {
+func portableEqual(a, b any, depth int) (bool, error) {
 	if a == nil && b == nil {
-		return true
+		return true, nil
 	}
 	if a == nil || b == nil {
-		return false
+		return false, nil
 	}
 	switch av := a.(type) {
 	case bool:
 		bv, ok := b.(bool)
-		return ok && av == bv
+		return ok && av == bv, nil
 	case string:
 		bv, ok := b.(string)
-		return ok && av == bv
+		return ok && av == bv, nil
 	case []any:
 		bv, ok := b.([]any)
 		if !ok || len(av) != len(bv) {
-			return false
+			return false, nil
+		}
+		if depth >= maxPortableDepth {
+			return false, invalid("portable JSON nesting exceeds %d", maxPortableDepth)
 		}
 		for i := range av {
-			if !portableEqual(av[i], bv[i]) {
-				return false
+			eq, err := portableEqual(av[i], bv[i], depth+1)
+			if err != nil || !eq {
+				return false, err
 			}
 		}
-		return true
+		return true, nil
 	case map[string]any:
 		bv, ok := b.(map[string]any)
 		if !ok || len(av) != len(bv) {
-			return false
+			return false, nil
+		}
+		if depth >= maxPortableDepth {
+			return false, invalid("portable JSON nesting exceeds %d", maxPortableDepth)
 		}
 		for k, v := range av {
 			other, exists := bv[k]
-			if !exists || !portableEqual(v, other) {
-				return false
+			if !exists {
+				return false, nil
+			}
+			eq, err := portableEqual(v, other, depth+1)
+			if err != nil || !eq {
+				return false, err
 			}
 		}
-		return true
+		return true, nil
 	default:
 		ai, aok := toSafeInt64(a)
 		bi, bok := toSafeInt64(b)
 		if aok && bok {
-			return ai == bi
+			return ai == bi, nil
 		}
-		return fmt.Sprintf("%T:%v", a, a) == fmt.Sprintf("%T:%v", b, b)
+		if err := domain.CheckDataDepth(a); err != nil {
+			return false, err
+		}
+		if err := domain.CheckDataDepth(b); err != nil {
+			return false, err
+		}
+		return fmt.Sprintf("%T:%v", a, a) == fmt.Sprintf("%T:%v", b, b), nil
 	}
 }

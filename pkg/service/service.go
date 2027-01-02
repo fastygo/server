@@ -385,6 +385,9 @@ func (s *CoreService) CreateRecord(ctx context.Context, p domain.Principal, data
 	if err := requireOn(p, datasetID, domain.CapRecordsWrite); err != nil {
 		return domain.Record{}, err
 	}
+	if err := domain.CheckDataDepth(data); err != nil {
+		return domain.Record{}, err
+	}
 	if err := domain.CheckTenantCollection(ctx, datasetID, collection); err != nil {
 		return domain.Record{}, err
 	}
@@ -637,7 +640,7 @@ func (s *CoreService) ExecuteAction(ctx context.Context, p domain.Principal, dat
 	if err != nil {
 		return nil, err
 	}
-	return redactResult(model, out), nil
+	return redactResult(model, out)
 }
 
 func (s *CoreService) ExportSnapshot(ctx context.Context, p domain.Principal, datasetID string, sinceRevision int64) (domain.Snapshot, error) {

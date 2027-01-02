@@ -17,7 +17,11 @@ func (r Record) ContentHash() string {
 	}
 	raw, err := json.Marshal(data)
 	if err != nil {
-		raw = []byte(fmt.Sprintf("%#v", data))
+		if depthErr := CheckDataDepth(data); depthErr != nil {
+			raw = []byte(depthErr.Error())
+		} else {
+			raw = []byte(fmt.Sprintf("%#v", data))
+		}
 	} else {
 		var norm any
 		if json.Unmarshal(raw, &norm) == nil {
@@ -68,6 +72,9 @@ const (
 // DecideMerge orders an incoming record against the stored one by version only.
 // Stores use MergeRecord, which falls back to DecideMerge in SyncMirror mode.
 func DecideMerge(local, remote Record) (MergeDecision, error) {
+	if err := checkMergeDepth(local, remote); err != nil {
+		return MergeConflict, err
+	}
 	switch {
 	case remote.Version < local.Version:
 		return MergeSkip, fmt.Errorf("%w: snapshot record %s/%s version %d < local %d", ErrVersionConflict, remote.Collection, remote.ID, remote.Version, local.Version)

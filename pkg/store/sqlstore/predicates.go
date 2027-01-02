@@ -14,6 +14,13 @@ func (s *Store) quoteIdent(name string) string {
 }
 
 func (s *Store) predicateSQL(f domain.Filter, col *entity.Collection) (string, []any, error) {
+	return s.predicateSQLDepth(f, col, 0)
+}
+
+func (s *Store) predicateSQLDepth(f domain.Filter, col *entity.Collection, depth int) (string, []any, error) {
+	if depth > domain.MaxFilterDepth {
+		return "", nil, fmt.Errorf("%w: filter nesting exceeds %d", domain.ErrValidation, domain.MaxFilterDepth)
+	}
 	op := f.Op
 	if op == "" {
 		op = domain.OpEq
@@ -26,7 +33,7 @@ func (s *Store) predicateSQL(f domain.Filter, col *entity.Collection) (string, [
 		parts := make([]string, 0, len(f.Children))
 		var args []any
 		for _, c := range f.Children {
-			cond, cargs, err := s.predicateSQL(c, col)
+			cond, cargs, err := s.predicateSQLDepth(c, col, depth+1)
 			if err != nil {
 				return "", nil, err
 			}
@@ -42,7 +49,7 @@ func (s *Store) predicateSQL(f domain.Filter, col *entity.Collection) (string, [
 		if f.Child == nil {
 			return "", nil, fmt.Errorf("%w: not requires a child predicate", domain.ErrValidation)
 		}
-		cond, cargs, err := s.predicateSQL(*f.Child, col)
+		cond, cargs, err := s.predicateSQLDepth(*f.Child, col, depth+1)
 		if err != nil {
 			return "", nil, err
 		}

@@ -752,6 +752,16 @@ func canonicalJSON(v any) ([]byte, error) {
 }
 
 func writeCanonical(buf *bytes.Buffer, v any) error {
+	return writeCanonicalDepth(buf, v, 0)
+}
+
+func writeCanonicalDepth(buf *bytes.Buffer, v any, depth int) error {
+	switch v.(type) {
+	case []any, map[string]any:
+		if depth >= maxPortableDepth {
+			return invalid("portable JSON nesting exceeds %d", maxPortableDepth)
+		}
+	}
 	switch x := v.(type) {
 	case nil:
 		buf.WriteString("null")
@@ -779,7 +789,7 @@ func writeCanonical(buf *bytes.Buffer, v any) error {
 			if i > 0 {
 				buf.WriteByte(',')
 			}
-			if err := writeCanonical(buf, item); err != nil {
+			if err := writeCanonicalDepth(buf, item, depth+1); err != nil {
 				return err
 			}
 		}
@@ -795,11 +805,11 @@ func writeCanonical(buf *bytes.Buffer, v any) error {
 			if i > 0 {
 				buf.WriteByte(',')
 			}
-			if err := writeCanonical(buf, k); err != nil {
+			if err := writeCanonicalDepth(buf, k, depth+1); err != nil {
 				return err
 			}
 			buf.WriteByte(':')
-			if err := writeCanonical(buf, x[k]); err != nil {
+			if err := writeCanonicalDepth(buf, x[k], depth+1); err != nil {
 				return err
 			}
 		}

@@ -55,10 +55,17 @@ func (c Collection) ValidateFilter(f domain.Filter) error {
 }
 
 func (c Collection) validateFilterNode(f domain.Filter) error {
+	return c.validateFilterNodeDepth(f, 0)
+}
+
+func (c Collection) validateFilterNodeDepth(f domain.Filter, depth int) error {
+	if depth > domain.MaxFilterDepth {
+		return fmt.Errorf("%w: filter nesting exceeds %d", domain.ErrValidation, domain.MaxFilterDepth)
+	}
 	switch f.Op {
 	case domain.OpAnd, domain.OpOr:
 		for _, child := range f.Children {
-			if err := c.validateFilterNode(child); err != nil {
+			if err := c.validateFilterNodeDepth(child, depth+1); err != nil {
 				return err
 			}
 		}
@@ -67,7 +74,7 @@ func (c Collection) validateFilterNode(f domain.Filter) error {
 		if f.Child == nil {
 			return fmt.Errorf("%w: not requires a child predicate", domain.ErrValidation)
 		}
-		return c.validateFilterNode(*f.Child)
+		return c.validateFilterNodeDepth(*f.Child, depth+1)
 	}
 	if domain.IsSystemTimeField(f.Field) {
 		return domain.ValidateSystemTimeFilter(f)

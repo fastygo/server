@@ -31,3 +31,9 @@ The consumer `fastygo/core` applies substring search, tag filters and calendar r
 - The range upper bound is exclusive. `fastygo/core` currently treats its range upper bound as inclusive, so a caller that wants the core behavior must pass the next bound.
 - Contains does not normalize U+0451 and U+0435.
 - Predicate filters scan JSON unless a later index is added. They are correct but not index-accelerated.
+
+## Addendum (2027-01-02): Nesting limits
+
+- Filter decoding, encoding, schema validation, SQL compilation, and memory matching enforce the existing limit of 32 (`domain.MaxFilterDepth`, root at depth 0), also for `AggregateSpec.Where`.
+- Portable JSON, JSON sub-schema validation, default-value copying, enum comparison, canonical encoding, record and snapshot writes, intake, sync merges, MCP JSON-RPC parameters, and redaction of module results reject more than 10,000 nested arrays or objects (`domain.MaxNestingDepth`), including cyclic values.
+- Operations that return errors report `domain.ErrValidation`. `Filter.Matches` returns false and `Filter.Fields` returns no fields for a tree that exceeds the limit. `Record.ContentHash` uses a bounded fallback. Pagination cursors decode a base64 identifier without recursive parsing.

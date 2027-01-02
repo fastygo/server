@@ -21,6 +21,9 @@ func (lq ListQuery) MatchesList(data map[string]any) bool {
 
 // Matches reports whether data satisfies the predicate tree f.
 func (f Filter) Matches(data map[string]any) bool {
+	if f.checkDepth(0) != nil {
+		return false
+	}
 	return matchPredicate(f, data)
 }
 

@@ -61,7 +61,7 @@ func (r Record) Validate() error {
 	if r.Version < 1 {
 		return fmt.Errorf("%w: record version must be >= 1", ErrValidation)
 	}
-	return nil
+	return CheckDataDepth(r.Data)
 }
 
 // Tombstone marks a deleted record for deterministic delta synchronization.
@@ -186,7 +186,7 @@ func (e IntakeEnvelope) Validate() error {
 	if len(e.Payload) == 0 {
 		return fmt.Errorf("%w: intake payload cannot be empty", ErrValidation)
 	}
-	return nil
+	return CheckDataDepth(e.Payload)
 }
 
 // Job represents an asynchronous task enqueued onto the server JobQueue port.

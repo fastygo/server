@@ -255,6 +255,9 @@ func (m Model) ValidateRecord(collection string, data map[string]any, isPatch bo
 		return nil
 	}
 
+	if err := domain.CheckDataDepth(data); err != nil {
+		return err
+	}
 	fieldMap := make(map[string]Field, len(col.Fields))
 	for _, f := range col.Fields {
 		fieldMap[f.Name] = f
@@ -293,7 +296,11 @@ func (m Model) ValidateRecord(collection string, data map[string]any, isPatch bo
 			wire := storedName(f)
 			v, present := data[wire]
 			if !present && f.HasDefault {
-				data[wire] = deepCopyPortable(f.Default)
+				cp, err := deepCopyPortable(f.Default)
+				if err != nil {
+					return err
+				}
+				data[wire] = cp
 				continue
 			}
 			if f.Required {
