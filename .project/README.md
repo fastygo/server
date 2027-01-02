@@ -38,6 +38,7 @@ Architecture Decision Records (ADRs) and Service Level Objectives (SLOs) for `fa
 | [ADR-0030: Time-Bucket Grouping on System Timestamp Columns](./ADR-0030-time-bucket-grouping-system-timestamps.md) | Groups aggregations into UTC time buckets on explicitly prefixed system timestamp columns. |
 | [ADR-0031: Request Cancellation and Timeouts](./ADR-0031-request-cancellation-and-timeouts.md) | Distinguishes canceled requests from timeouts in REST and MCP. |
 | [ADR-0032: Remove MariaDB Support](./ADR-0032-remove-mariadb.md) | Removes MariaDB support before freeze; the supported stores are memory, SQLite, and PostgreSQL. |
+| [ADR-0033: Request Body Limits](./ADR-0033-request-body-limits.md) | Limits REST, MCP, and snapshot request bodies and defines the errors for oversized and malformed bodies. |
 
 See also [Service Level Objectives & Verification Gates](./SLO.md).
 

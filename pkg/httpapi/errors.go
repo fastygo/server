@@ -16,6 +16,10 @@ const StatusClientClosedRequest = requesterr.ClientClosed
 // ErrorCodeGatewayTimeout is the stable JSON error value returned for a deadline.
 const ErrorCodeGatewayTimeout = requesterr.GatewayTimeout
 
+// ErrorCodePayloadTooLarge is the stable JSON error value returned with HTTP 413
+// when a request body exceeds its limit.
+const ErrorCodePayloadTooLarge = requesterr.PayloadTooLarge
+
 // ClassifyError maps a request error to an HTTP status. A canceled request takes
 // precedence over the underlying error. Domain errors keep their existing mapping.
 // It returns 200 when err is nil. ctx may be nil.
@@ -49,6 +53,9 @@ func writeRequestError(w http.ResponseWriter, r *http.Request, logger *slog.Logg
 	switch code {
 	case StatusClientClosedRequest:
 		w.WriteHeader(code)
+		return
+	case http.StatusRequestEntityTooLarge:
+		writeJSON(w, code, map[string]string{"error": ErrorCodePayloadTooLarge})
 		return
 	case http.StatusGatewayTimeout:
 		writeJSON(w, code, map[string]string{"error": ErrorCodeGatewayTimeout})

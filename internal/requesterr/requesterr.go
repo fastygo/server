@@ -11,8 +11,9 @@ import (
 )
 
 const (
-	ClientClosed   = 499
-	GatewayTimeout = "gateway_timeout"
+	ClientClosed    = 499
+	GatewayTimeout  = "gateway_timeout"
+	PayloadTooLarge = "payload_too_large"
 )
 
 func Classify(ctx context.Context, err error) int {
@@ -38,6 +39,8 @@ func Classify(ctx context.Context, err error) int {
 		return http.StatusConflict
 	case errors.Is(err, domain.ErrTransactionRequired):
 		return http.StatusServiceUnavailable
+	case tooLarge(err):
+		return http.StatusRequestEntityTooLarge
 	case errors.Is(err, domain.ErrValidation):
 		return http.StatusBadRequest
 	case errors.Is(err, context.Canceled):
@@ -65,4 +68,9 @@ func Log(ctx context.Context, logger *slog.Logger, transport string, status int,
 	case http.StatusInternalServerError:
 		logger.ErrorContext(ctx, "fastygo: internal request error", "transport", transport, "error", err)
 	}
+}
+
+func tooLarge(err error) bool {
+	var maxErr *http.MaxBytesError
+	return errors.As(err, &maxErr)
 }

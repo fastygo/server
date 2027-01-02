@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"sort"
 
+	"github.com/fastygo/server/internal/requestbody"
 	"github.com/fastygo/server/internal/requesterr"
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/service"
@@ -28,11 +29,35 @@ type rpcResponse struct {
 	Error   *rpcError `json:"error,omitempty"`
 }
 
-// JSON-RPC error codes for interrupted MCP requests.
+// JSON-RPC error codes for interrupted MCP requests and oversized request bodies.
 const (
 	CodeRequestCanceled  = -32008
+	CodePayloadTooLarge  = -32013
 	CodeDeadlineExceeded = -32054
 )
+
+// DefaultMaxRequestBytes is the default MCP request body limit (1 MiB).
+const DefaultMaxRequestBytes int64 = requestbody.DefaultMaxRequestBytes
+
+// Config configures MCP request limits.
+type Config struct {
+	// MaxRequestBytes limits the request body. Zero uses DefaultMaxRequestBytes
+	// (1 MiB). Negative values are rejected: they are reported by Handler.Err,
+	// and the handler answers every request with a JSON-RPC internal error.
+	// The limit cannot be disabled.
+	MaxRequestBytes int64
+}
+
+// WithConfig applies cfg to the MCP handler.
+func WithConfig(cfg Config) Option {
+	return func(h *Handler) error {
+		if err := requestbody.Validate("MaxRequestBytes", cfg.MaxRequestBytes); err != nil {
+			return err
+		}
+		h.maxRequestBytes = requestbody.Limit(cfg.MaxRequestBytes, DefaultMaxRequestBytes)
+		return nil
+	}
+}
 
 type rpcError struct {
 	Code    int               `json:"code"`
@@ -58,10 +83,11 @@ type Handler struct {
 	customAuth    bool
 	authenticator Authenticator
 
-	providers []ToolProvider
-	provided  map[string]providedTool
-	err       error
-	logger    *slog.Logger
+	providers       []ToolProvider
+	provided        map[string]providedTool
+	err             error
+	logger          *slog.Logger
+	maxRequestBytes int64
 }
 
 // Options are applied in order. Construction errors are reported by Handler.Err;
@@ -72,7 +98,7 @@ func NewHandler(svc *service.CoreService, principalFn func(r *http.Request) doma
 			return domain.DefaultAgentPrincipal("mcp-default")
 		}
 	}
-	h := &Handler{svc: svc, principal: principalFn}
+	h := &Handler{svc: svc, principal: principalFn, maxRequestBytes: DefaultMaxRequestBytes}
 	for _, opt := range opts {
 		if err := opt(h); err != nil {
 			h.err = err
@@ -129,9 +155,20 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var req rpcRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeJSON(w, r, h.maxRequestBytes, &req); err != nil {
 		if ctxErr := r.Context().Err(); ctxErr != nil {
 			h.writeContextError(w, r, nil, ctxErr)
+			return
+		}
+		if requestbody.TooLarge(err) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+			writeRPC(w, rpcResponse{JSONRPC: "2.0", Error: &rpcError{
+				Code:    CodePayloadTooLarge,
+				Message: requestbody.PayloadTooLarge,
+				Data:    map[string]string{"reason": requestbody.PayloadTooLarge},
+				cause:   err,
+			}})
 			return
 		}
 		var syntax *json.SyntaxError
@@ -327,7 +364,10 @@ func (h *Handler) callTool(ctx context.Context, p domain.Principal, name string,
 			DatasetID string          `json:"datasetId"`
 			Input     json.RawMessage `json:"input"`
 		}
-		_ = json.Unmarshal(args, &in)
+		var argErr error
+		if len(args) > 0 {
+			argErr = json.Unmarshal(args, &in)
+		}
 		action := ""
 		for _, mt := range h.svc.ModuleMCPTools() {
 			if mt.Name == name {
@@ -343,6 +383,10 @@ func (h *Handler) callTool(ctx context.Context, p domain.Principal, name string,
 		}
 		if action == "" {
 			return nil, &rpcError{Code: -32602, Message: "unknown tool"}
+		}
+		if argErr != nil {
+			derr := fmt.Errorf("%w: invalid arguments", domain.ErrValidation)
+			return nil, &rpcError{Code: -32602, Message: derr.Error(), cause: derr}
 		}
 		out, err := h.svc.ExecuteAction(ctx, p, in.DatasetID, action, in.Input)
 		if err != nil {
@@ -394,4 +438,8 @@ func (h *Handler) writeAuthError(w http.ResponseWriter, r *http.Request, id any,
 		return
 	}
 	writeMCPAuthError(w, id, err)
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, limit int64, v any) error {
+	return requestbody.Decode(w, r, limit, v, false)
 }

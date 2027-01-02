@@ -2,11 +2,14 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 
+	"github.com/fastygo/server/internal/requestbody"
+	"github.com/fastygo/server/internal/requesterr"
 	"github.com/fastygo/server/pkg/domain"
 	"github.com/fastygo/server/pkg/mcp"
 	"github.com/fastygo/server/pkg/service"
@@ -21,7 +24,21 @@ type Config struct {
 	OfflineMode  bool
 	// MaxSnapshotExports bounds concurrent full snapshot exports; zero uses 1 and a negative value disables the limit.
 	MaxSnapshotExports int
+	// MaxRequestBytes limits REST request bodies and the embedded MCP handler.
+	// Zero uses DefaultMaxRequestBytes (1 MiB). Negative values are rejected:
+	// the handler answers every request with HTTP 500. Limits cannot be disabled.
+	MaxRequestBytes int64
+	// MaxSnapshotBytes limits snapshot imports, including delta sync snapshots.
+	// Zero uses DefaultMaxSnapshotBytes (256 MiB). Negative values are rejected
+	// in the same way as for MaxRequestBytes.
+	MaxSnapshotBytes int64
 }
+
+// Defaults for Config.MaxRequestBytes and Config.MaxSnapshotBytes.
+const (
+	DefaultMaxRequestBytes  int64 = requestbody.DefaultMaxRequestBytes
+	DefaultMaxSnapshotBytes int64 = requestbody.DefaultMaxSnapshotBytes
+)
 
 // Handler exposes CoreService over standard net/http (zero framework coupling).
 type Handler struct {
@@ -33,8 +50,9 @@ type Handler struct {
 	mcp        *mcp.Handler
 	mux        *http.ServeMux
 
-	exports chan struct{}
-	logger  *slog.Logger
+	exports   chan struct{}
+	logger    *slog.Logger
+	configErr error
 }
 
 // NewHandler creates the REST and MCP transport. Without options it uses StaticTokens(cfg).
@@ -43,13 +61,20 @@ func NewHandler(svc *service.CoreService, cfg Config, opts ...Option) *Handler {
 		cfg.BasePath = "/api/v1"
 	}
 	cfg.BasePath = strings.TrimRight(cfg.BasePath, "/")
+	configErr := errors.Join(
+		requestbody.Validate("MaxRequestBytes", cfg.MaxRequestBytes),
+		requestbody.Validate("MaxSnapshotBytes", cfg.MaxSnapshotBytes),
+	)
+	cfg.MaxRequestBytes = requestbody.Limit(cfg.MaxRequestBytes, DefaultMaxRequestBytes)
+	cfg.MaxSnapshotBytes = requestbody.Limit(cfg.MaxSnapshotBytes, DefaultMaxSnapshotBytes)
 	static := StaticTokens(cfg)
 	h := &Handler{
-		svc:     svc,
-		cfg:     cfg,
-		auth:    static,
-		mcpAuth: static.MCP(),
-		mux:     http.NewServeMux(),
+		svc:       svc,
+		cfg:       cfg,
+		auth:      static,
+		mcpAuth:   static.MCP(),
+		mux:       http.NewServeMux(),
+		configErr: configErr,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -58,15 +83,20 @@ func NewHandler(svc *service.CoreService, cfg Config, opts ...Option) *Handler {
 	}
 	h.exports = exportSlots(cfg.MaxSnapshotExports)
 	if h.customAuth {
-		h.mcp = mcp.NewHandler(svc, nil, mcp.WithAuthenticator(h.mcpAuth), mcp.WithLogger(h.logger))
+		h.mcp = mcp.NewHandler(svc, nil, mcp.WithAuthenticator(h.mcpAuth), mcp.WithLogger(h.logger), mcp.WithConfig(mcp.Config{MaxRequestBytes: cfg.MaxRequestBytes}))
 	} else {
-		h.mcp = mcp.NewHandler(svc, PrincipalFunc(h.mcpAuth), mcp.WithLogger(h.logger))
+		h.mcp = mcp.NewHandler(svc, PrincipalFunc(h.mcpAuth), mcp.WithLogger(h.logger), mcp.WithConfig(mcp.Config{MaxRequestBytes: cfg.MaxRequestBytes}))
 	}
 	h.registerRoutes()
 	return h
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if h.configErr != nil {
+		requesterr.Log(r.Context(), h.logger, "rest", http.StatusInternalServerError, h.configErr)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "invalid request body limit configuration"})
+		return
+	}
 	h.mux.ServeHTTP(w, r)
 }
 
@@ -113,8 +143,8 @@ func (h *Handler) registerRoutes() {
 
 	h.protected("POST "+bp+"/datasets", func(w http.ResponseWriter, r *http.Request) {
 		var ds domain.Dataset
-		if err := json.NewDecoder(r.Body).Decode(&ds); err != nil {
-			h.writeErr(w, r, domain.ErrValidation)
+		if err := decodeJSON(w, r, h.cfg.MaxRequestBytes, &ds); err != nil {
+			h.writeErr(w, r, err)
 			return
 		}
 		out, err := h.svc.CreateDataset(r.Context(), h.resolvePrincipal(r), ds)
@@ -127,8 +157,8 @@ func (h *Handler) registerRoutes() {
 
 	h.protected("PUT "+bp+"/datasets/{dataset}/schema", func(w http.ResponseWriter, r *http.Request) {
 		var raw json.RawMessage
-		if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
-			h.writeErr(w, r, domain.ErrValidation)
+		if err := decodeJSON(w, r, h.cfg.MaxRequestBytes, &raw); err != nil {
+			h.writeErr(w, r, err)
 			return
 		}
 		out, err := h.svc.SetDatasetSchema(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), raw)
@@ -187,8 +217,8 @@ func (h *Handler) registerRoutes() {
 			ID   string         `json:"id"`
 			Data map[string]any `json:"data"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			h.writeErr(w, r, domain.ErrValidation)
+		if err := decodeJSON(w, r, h.cfg.MaxRequestBytes, &body); err != nil {
+			h.writeErr(w, r, err)
 			return
 		}
 		out, err := h.svc.CreateRecord(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("collection"), body.ID, body.Data)
@@ -213,8 +243,8 @@ func (h *Handler) registerRoutes() {
 			Version int64          `json:"version"`
 			Data    map[string]any `json:"data"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			h.writeErr(w, r, domain.ErrValidation)
+		if err := decodeJSON(w, r, h.cfg.MaxRequestBytes, &body); err != nil {
+			h.writeErr(w, r, err)
 			return
 		}
 		out, err := h.svc.PatchRecord(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("collection"), r.PathValue("id"), body.Data, body.Version)
@@ -236,8 +266,8 @@ func (h *Handler) registerRoutes() {
 
 	h.protected("POST "+bp+"/datasets/{dataset}/indexes", func(w http.ResponseWriter, r *http.Request) {
 		var spec domain.IndexSpec
-		if err := json.NewDecoder(r.Body).Decode(&spec); err != nil {
-			h.writeErr(w, r, domain.ErrValidation)
+		if err := decodeJSON(w, r, h.cfg.MaxRequestBytes, &spec); err != nil {
+			h.writeErr(w, r, err)
 			return
 		}
 		if err := h.svc.EnsureIndex(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), spec); err != nil {
@@ -266,7 +296,10 @@ func (h *Handler) registerRoutes() {
 
 	h.protected("POST "+bp+"/datasets/{dataset}/actions/{action}", func(w http.ResponseWriter, r *http.Request) {
 		var input json.RawMessage
-		_ = json.NewDecoder(r.Body).Decode(&input)
+		if err := requestbody.Decode(w, r, h.cfg.MaxRequestBytes, &input, true); err != nil {
+			h.writeErr(w, r, err)
+			return
+		}
 		out, err := h.svc.ExecuteAction(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("action"), input)
 		if err != nil {
 			h.writeErr(w, r, err)
@@ -277,8 +310,8 @@ func (h *Handler) registerRoutes() {
 
 	h.protected("POST "+bp+"/datasets/{dataset}/mutations/{binding}", func(w http.ResponseWriter, r *http.Request) {
 		var env domain.IntakeEnvelope
-		if err := json.NewDecoder(r.Body).Decode(&env); err != nil {
-			h.writeErr(w, r, domain.ErrValidation)
+		if err := decodeJSON(w, r, h.cfg.MaxRequestBytes, &env); err != nil {
+			h.writeErr(w, r, err)
 			return
 		}
 		rec, duplicate, err := h.svc.SubmitIntake(r.Context(), h.resolvePrincipal(r), r.PathValue("dataset"), r.PathValue("binding"), env)
@@ -338,8 +371,8 @@ func (h *Handler) registerRoutes() {
 
 	h.protected("POST "+bp+"/datasets/{dataset}/snapshot", func(w http.ResponseWriter, r *http.Request) {
 		var snap domain.Snapshot
-		if err := json.NewDecoder(r.Body).Decode(&snap); err != nil {
-			h.writeErr(w, r, domain.ErrValidation)
+		if err := decodeJSON(w, r, h.cfg.MaxSnapshotBytes, &snap); err != nil {
+			h.writeErr(w, r, err)
 			return
 		}
 		if snap.DatasetID != r.PathValue("dataset") {
@@ -358,4 +391,8 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, limit int64, v any) error {
+	return requestbody.Decode(w, r, limit, v, false)
 }

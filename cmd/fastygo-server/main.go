@@ -40,7 +40,12 @@ func main() {
 	topics := flag.String("webhook-topics", os.Getenv("FASTYGO_SERVER_WEBHOOK_TOPICS"), "Comma-separated job topics delivered to the webhook")
 	syncMode := flag.String("sync-mode", string(domain.SyncCausal), "Snapshot import mode: causal or mirror")
 	exports := flag.Int("max-snapshot-exports", 1, "Concurrent full snapshot exports; negative disables the limit")
+	maxRequest := flag.Int64("max-request-bytes", 0, "Maximum REST and MCP request body size in bytes; zero uses 1 MiB")
+	maxSnapshot := flag.Int64("max-snapshot-bytes", 0, "Maximum snapshot import size in bytes; zero uses 256 MiB")
 	flag.Parse()
+	if *maxRequest < 0 || *maxSnapshot < 0 {
+		log.Fatal("max-request-bytes and max-snapshot-bytes must not be negative")
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -60,6 +65,8 @@ func main() {
 		log.Fatalf("auth config: %v", err)
 	}
 	cfg.MaxSnapshotExports = *exports
+	cfg.MaxRequestBytes = *maxRequest
+	cfg.MaxSnapshotBytes = *maxSnapshot
 	h := httpapi.NewHandler(svc, cfg)
 
 	workerDone := make(chan struct{})

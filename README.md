@@ -73,6 +73,20 @@ Errors wrapping `context.Canceled`, and errors on a request whose context was ca
 
 Hosts can use `httpapi.ClassifyError(ctx, err)` to obtain the status and `httpapi.WriteError` on their own routes. Errors are logged with `slog.Default()`: cancellations at debug level, deadlines at info level, and unknown internal errors at error level. Use `httpapi.WithLogger` (REST and its embedded MCP handler) or `mcp.WithLogger` to set another logger. See [ADR-0031](./.project/ADR-0031-request-cancellation-and-timeouts.md).
 
+## Request body limits
+
+| Configuration | Applies to | Default |
+| --- | --- | --- |
+| `httpapi.Config.MaxRequestBytes` | REST requests other than snapshot import, and the embedded `/mcp` handler | 1 MiB |
+| `mcp.Config.MaxRequestBytes` | Standalone MCP handler, set with `mcp.WithConfig` | 1 MiB |
+| `httpapi.Config.MaxSnapshotBytes` | `POST /api/v1/datasets/{dataset}/snapshot` (full and delta sync imports) | 256 MiB |
+
+Zero selects the default. Negative values are rejected: the handler fails closed with HTTP 500, and a standalone MCP handler also reports the error through `Handler.Err`. There is no unlimited setting. The standalone binary accepts `-max-request-bytes` and `-max-snapshot-bytes`.
+
+An oversized REST body returns HTTP 413 with `{"error":"payload_too_large"}` (`httpapi.ErrorCodePayloadTooLarge`), detected through `*http.MaxBytesError`. An oversized MCP body returns HTTP 413 with JSON-RPC error `mcp.CodePayloadTooLarge` (-32013) and `data.reason = "payload_too_large"`.
+
+A malformed REST body returns `domain.ErrValidation` and HTTP 400; a malformed MCP body returns JSON-RPC parse error -32700. The action endpoint `POST /api/v1/datasets/{dataset}/actions/{action}` is the only one that accepts a completely empty body. Each body must contain one JSON value; trailing whitespace is allowed, and any other trailing data is rejected. Unknown fields are still ignored at the transport decoding layer. See [ADR-0033](./.project/ADR-0033-request-body-limits.md).
+
 ## Architecture decisions
 
 See the [ADR index](./.project/README.md) for every architecture decision record with a one-line summary, and the [SLOs](./.project/SLO.md) for service objectives.
