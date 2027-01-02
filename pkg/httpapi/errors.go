@@ -24,6 +24,10 @@ const ErrorCodePayloadTooLarge = requesterr.PayloadTooLarge
 // when all snapshot import slots are occupied.
 const ErrorCodeSnapshotImportBusy = "snapshot_import_busy"
 
+// ErrorCodeSnapshotExportBusy is the stable JSON error value returned with HTTP 503
+// when a full snapshot export cannot obtain a slot within SnapshotExportWait.
+const ErrorCodeSnapshotExportBusy = "snapshot_export_busy"
+
 // ClassifyError maps a request error to an HTTP status. A canceled request takes
 // precedence over the underlying error. Domain errors keep their existing mapping.
 // It returns 200 when err is nil. ctx may be nil.

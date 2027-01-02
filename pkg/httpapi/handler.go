@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/fastygo/server/internal/requestbody"
 	"github.com/fastygo/server/pkg/domain"
@@ -23,6 +24,9 @@ type Config struct {
 	OfflineMode  bool
 	// MaxSnapshotExports bounds concurrent full snapshot exports; zero uses 1 and a negative value disables the limit.
 	MaxSnapshotExports int
+	// SnapshotExportWait bounds how long a full snapshot export waits for a slot.
+	// Zero uses DefaultSnapshotExportWait (5 seconds). Negative values are rejected.
+	SnapshotExportWait time.Duration
 	// MaxSnapshotImports bounds concurrent full and delta snapshot imports.
 	// Zero uses 1. Negative values are rejected.
 	MaxSnapshotImports int
@@ -44,6 +48,7 @@ func (c Config) Validate() error {
 		requestbody.Validate("MaxRequestBytes", c.MaxRequestBytes),
 		requestbody.Validate("MaxSnapshotBytes", c.MaxSnapshotBytes),
 		requestbody.Validate("MaxSnapshotImports", int64(c.MaxSnapshotImports)),
+		validateWait(c.SnapshotExportWait),
 	)
 }
 
@@ -66,6 +71,10 @@ type Handler struct {
 	exports chan struct{}
 	imports chan struct{}
 	logger  *slog.Logger
+
+	// Internal hooks for tests; set before serving requests.
+	onImportReleased func()
+	onExportWaiting  func()
 }
 
 // NewHandler creates the REST and MCP transport. Without options it uses StaticTokens(cfg).
@@ -349,9 +358,14 @@ func (h *Handler) registerRoutes() {
 			since = v
 		}
 		if since == 0 {
-			release, ok := h.acquireExport(r.Context())
-			if !ok {
-				h.writeErr(w, r, r.Context().Err())
+			release, err := h.waitExport(r.Context())
+			if errors.Is(err, errSnapshotExportBusy) {
+				w.Header().Set("Retry-After", "1")
+				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": ErrorCodeSnapshotExportBusy})
+				return
+			}
+			if err != nil {
+				h.writeErr(w, r, err)
 				return
 			}
 			defer release()

@@ -91,6 +91,10 @@ A malformed REST body returns `domain.ErrValidation` and HTTP 400; a malformed M
 
 `httpapi.Config.MaxSnapshotImports` (standalone flag `-max-snapshot-imports`) limits concurrent full and delta snapshot imports per handler. Zero uses 1; negative values are rejected at construction. When all slots are occupied, another import is rejected immediately, before reading its body, with HTTP 503, `Retry-After: 1`, and `{"error":"snapshot_import_busy"}` (`httpapi.ErrorCodeSnapshotImportBusy`). The slot is released when the request finishes, including on errors, cancellation, and panics.
 
+### Snapshot export wait
+
+A full snapshot export waits for a free slot for up to `httpapi.Config.SnapshotExportWait` (standalone flag `-snapshot-export-wait`). Zero uses 5 seconds; negative values are rejected at construction. If the client cancels, the waiter returns 499; if the request deadline expires, it returns 504. If the maximum wait expires, it returns HTTP 503 with `Retry-After: 1` and `{"error":"snapshot_export_busy"}` (`httpapi.ErrorCodeSnapshotExportBusy`). A waiter that stops waiting does not retain or later take a slot. Delta exports do not wait.
+
 ### Deployment memory
 
 Operators should set `GOMEMLIMIT` below the container memory limit, leaving headroom for memory not tracked by the Go runtime (for example, 80–90% of the container limit). Allow enough memory for the configured snapshot size and concurrency. The server does not set `GOMEMLIMIT` itself.

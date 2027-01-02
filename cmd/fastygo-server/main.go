@@ -43,8 +43,9 @@ func main() {
 	maxRequest := flag.Int64("max-request-bytes", 0, "Maximum REST and MCP request body size in bytes; zero uses 1 MiB")
 	maxSnapshot := flag.Int64("max-snapshot-bytes", 0, "Maximum snapshot import size in bytes; zero uses 256 MiB")
 	imports := flag.Int("max-snapshot-imports", 1, "Concurrent full and delta snapshot imports; zero uses 1")
+	exportWait := flag.Duration("snapshot-export-wait", 0, "Maximum wait for a full snapshot export slot; zero uses 5s")
 	flag.Parse()
-	limits := httpapi.Config{MaxSnapshotExports: *exports, MaxSnapshotImports: *imports, MaxRequestBytes: *maxRequest, MaxSnapshotBytes: *maxSnapshot}
+	limits := httpapi.Config{SnapshotExportWait: *exportWait, MaxSnapshotExports: *exports, MaxSnapshotImports: *imports, MaxRequestBytes: *maxRequest, MaxSnapshotBytes: *maxSnapshot}
 	if err := limits.Validate(); err != nil {
 		fmt.Fprintf(os.Stderr, "invalid server configuration: %v\n", err)
 		os.Exit(2)
@@ -68,6 +69,7 @@ func main() {
 		log.Fatalf("auth config: %v", err)
 	}
 	cfg.MaxSnapshotExports = *exports
+	cfg.SnapshotExportWait = *exportWait
 	cfg.MaxSnapshotImports = *imports
 	cfg.MaxRequestBytes = *maxRequest
 	cfg.MaxSnapshotBytes = *maxSnapshot

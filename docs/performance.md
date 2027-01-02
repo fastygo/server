@@ -44,4 +44,4 @@ A cold PostgreSQL run on a freshly filled table reached only 246 req/s for filte
 | 2 | 69 | 81.4 / 304.9 / 456.7 ms | 25.3 |
 | 1 (default) | 2,739 | 0.94 / 4.78 / 45.5 ms | 15.0 |
 
-`httpapi.Config.MaxSnapshotExports` and `-max-snapshot-exports` set the limit. Further full exports wait for a slot; delta exports are not limited.
+`httpapi.Config.MaxSnapshotExports` and `-max-snapshot-exports` set the limit. Further full exports wait for a slot for up to `httpapi.Config.SnapshotExportWait` (5 seconds by default); delta exports are not limited.

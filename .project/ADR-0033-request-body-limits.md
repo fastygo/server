@@ -79,3 +79,13 @@ The slot is released with `defer` when the handler returns, including after comp
 ### Deployment memory
 
 Operators should set the `GOMEMLIMIT` environment variable below the container memory limit, leaving headroom for memory that the Go runtime does not track, for example about 80–90% of the container limit. Account for `MaxSnapshotBytes` multiplied by `MaxSnapshotImports`, because decoded snapshots use more memory than their encoded size. The server does not set `GOMEMLIMIT` itself.
+
+## Follow-up: bounded snapshot export wait and client disconnects
+
+- A full snapshot export waits for a slot by selecting on the export semaphore, the request context, and a timer. If the client disconnects or cancels, the waiter returns 499 according to `httpapi.ClassifyError` (ADR-0031). If the request deadline expires, it returns 504 with `{"error":"gateway_timeout"}`.
+- `httpapi.Config.SnapshotExportWait` (standalone flag `-snapshot-export-wait`) limits this wait. Zero uses the default of 5 seconds; negative values are rejected at construction. When the wait expires, the response is HTTP 503 with `Retry-After: 1` and `{"error":"snapshot_export_busy"}` (`httpapi.ErrorCodeSnapshotExportBusy`), consistent with rejected imports.
+- Exports keep a bounded queue instead of rejecting immediately like imports, preserving their existing queuing behavior for short bursts while preventing an unlimited wait. Delta exports still do not use export slots.
+- Waiting starts no goroutine, and the timer is stopped when the waiter returns. If a canceled waiter acquires a slot at the same moment its context ends, it releases that slot immediately. A waiter that has returned cannot take a slot later.
+- Import slots are released by deferred calls when the import handler returns. When a client disconnects during an upload, the blocked body read fails and the handler returns. A deterministic test over a real HTTP connection verifies this for both Content-Length and chunked requests.
+
+**Client-visible breaking change:** a queued full snapshot export now fails after 5 seconds by default instead of waiting indefinitely. Operators can increase `SnapshotExportWait`.
